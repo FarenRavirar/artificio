@@ -1,4 +1,5 @@
 import { buildDraftCandidates, buildDraftPairCandidates, buildTableCandidates, chunkRows, draftPairKey, INSERT_BATCH_SIZE, isNumberedSeries, scoreTableDuplicate, tableDraftKey, textSimilarity, titleKey } from './tableDuplicateDetection.js';
+import { separateTableSourceId } from '../discord/separateTableSourceId.js';
 
 // Linhas no formato de ActiveTableRow. Títulos são de aventuras públicas; GM é fictício.
 function row(overrides: Partial<Parameters<typeof buildTableCandidates>[0][number]['left']> & { id: string; title: string }) {
@@ -88,6 +89,59 @@ describe('scoreTableDuplicate — mesmo mestre (descrição quase idêntica e er
     expect(isNumberedSeries('Parte I', 'Parte II')).toBe(true);
     expect(isNumberedSeries('Turma A', 'Turma B')).toBe(true);
     expect(isNumberedSeries('Aventura Teste', 'Aventra Tste')).toBe(false);
+  });
+});
+
+describe('série: letra solta só conta no fim, nos dois títulos', () => {
+  it('"e" no meio do título não é marcador: "Dungeons e Dragons" x "Dungeons Dragons" não é série', () => {
+    expect(isNumberedSeries('Dungeons e Dragons', 'Dungeons Dragons')).toBe(false);
+  });
+
+  it('letra no fim dos dois títulos é série ("Turma A" x "Turma B")', () => {
+    expect(isNumberedSeries('Turma A', 'Turma B')).toBe(true);
+  });
+
+  it('letra no fim de um lado só não é série ("Turma A" x "Turma")', () => {
+    expect(isNumberedSeries('Turma A', 'Turma')).toBe(false);
+  });
+
+  it('aviso não é cortado por causa de "e" no meio: mesmo mestre, mesma descrição', () => {
+    const body = 'Sessão de teste para smoke, versão 2. Vagas: 4. Gratuita.';
+    const result = scoreTableDuplicate(
+      smoke('a', 'SMOKE357 Dungeons e Dragons', body),
+      smoke('b', 'SMOKE357 Crônicas do Ensaio', body),
+    );
+    expect(result.signals.same_gm_description).toBe(true);
+    expect(result.score).toBeGreaterThanOrEqual(0.75);
+  });
+});
+
+describe('scan de rascunho — mesa da mesma mensagem não casa consigo mesma', () => {
+  const draft = (overrides: Partial<Parameters<typeof buildDraftCandidates>[0][number]>) => ({
+    parse_case_id: 'case-1',
+    draft_id: 'draft-1',
+    normalized_payload: { table: { title: 'Aventura Ouro', raw_gm_name: 'GM Fictício Alfa', description: 'Corpo da mesa.' } },
+    parsed_payload: null,
+    discord_message_id: null,
+    import_message_id: null,
+    ...overrides,
+  });
+  const sameTitleTable = (sourceId: string) => row({ id: 'table-1', title: 'Aventura Ouro', actual_gm_name: 'GM Fictício Alfa', source_id: sourceId });
+
+  it('Discord: mesa cujo source_id é o discord_message_id do rascunho não entra', () => {
+    expect(buildDraftCandidates([draft({ discord_message_id: 'msg-1' })], [sameTitleTable('msg-1')])).toEqual([]);
+  });
+
+  it('inbox: mesa cujo source_id é o import_message_id do rascunho não entra', () => {
+    expect(buildDraftCandidates([draft({ import_message_id: 'msg-2' })], [sameTitleTable('msg-2')])).toEqual([]);
+  });
+
+  it('mesa separada ("Não é duplicata") da mesma mensagem também não entra', () => {
+    expect(buildDraftCandidates([draft({ discord_message_id: 'msg-3' })], [sameTitleTable(separateTableSourceId('msg-3'))])).toEqual([]);
+  });
+
+  it('mesa de outra mensagem continua candidata', () => {
+    expect(buildDraftCandidates([draft({ discord_message_id: 'msg-1' })], [sameTitleTable('msg-9')])).toHaveLength(1);
   });
 });
 

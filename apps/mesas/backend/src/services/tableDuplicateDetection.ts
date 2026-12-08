@@ -70,17 +70,22 @@ export function gmNameKey(name: string | null | undefined): string | null {
   return key ? `name:${key}` : null;
 }
 
-// Marcador de série: número, letra única ("Turma A") ou romano sem I/V/X sozinhos ("Parte II").
-// Medido no título normalizado (titleKey): só [a-z0-9], então não há pontuação para tratar.
-const SERIES_MARKER_RE = /^(\d+|[a-z]|ii|iii|iv|vi|vii|viii|ix)$/;
+// Marcador de série: número ou romano ("Mesa 2", "Parte II", "Parte I"), em qualquer posição do título normalizado.
+const SERIES_NUMBER_RE = /^(\d+|i|ii|iii|iv|v|vi|vii|viii|ix|x)$/;
+// Letra solta ("Turma A") só conta no FIM, nos dois títulos. "Dungeons e Dragons" tem "e" no meio: não é série.
+const SERIES_LETTER_RE = /^[a-z]$/;
 
 // Títulos iguais exceto pelos marcadores (e os marcadores diferem) = série. Aplica-se ao score base.
 // titleKey nos dois lados antes de comparar: "A Maldição da Lua 1" e "Maldição da Lua 2" são série.
 // Sem marcador, "Parte I" e "Parte II" ou "Turma A" e "Turma B" não seriam vistas como série.
 export function isNumberedSeries(leftTitle: string, rightTitle: string): boolean {
-  const isMarker = (token: string) => SERIES_MARKER_RE.test(token);
   const a = titleKey(leftTitle).split(' ');
   const b = titleKey(rightTitle).split(' ');
+  const lastA = a[a.length - 1] ?? '';
+  const lastB = b[b.length - 1] ?? '';
+  if (SERIES_LETTER_RE.test(lastA) && SERIES_LETTER_RE.test(lastB) && lastA !== lastB
+    && a.slice(0, -1).join(' ') === b.slice(0, -1).join(' ')) return true;
+  const isMarker = (token: string) => SERIES_NUMBER_RE.test(token);
   if (a.filter(isMarker).join(' ') === b.filter(isMarker).join(' ')) return false;
   return a.filter((t) => !isMarker(t)).join(' ') === b.filter((t) => !isMarker(t)).join(' ');
 }
@@ -351,7 +356,10 @@ type DraftRow = {
   draft_id: string | null;
   normalized_payload: unknown;
   parsed_payload: unknown;
-  // Mensagem de origem (discord_import_messages.id = table.source_id da mesa sincronizada dela).
+  // Mensagem de origem: id interno (discord_import_messages.id / import_message_id), que é o table.source_id
+  // da mesa sincronizada dela. No Discord a FK do rascunho é discord_message_id, com esse mesmo id interno
+  // (syncDiscordDraftToTable: messageFk). Medido em prod: 174 rascunhos sincronizados batem com table.source_id.
+  discord_message_id?: string | null;
   import_message_id?: string | null;
 };
 
@@ -394,6 +402,16 @@ export async function loadDecidedTableDraftKeys(conn: Kysely<Database> | Transac
   return new Set(rows.map((row) => tableDraftKey(row.table_id, row.draft_id as string)));
 }
 
+// Mesa criada a partir da mesma mensagem do rascunho: a sincronizada (source_id = id da mensagem) ou a separada
+// ("Não é duplicata", source_id derivado do mesmo id). Outra mensagem nunca casa aqui.
+function isOwnMessageTable(draftRow: DraftRow, tableSourceId: string): boolean {
+  for (const messageId of [draftRow.discord_message_id, draftRow.import_message_id]) {
+    if (!messageId) continue;
+    if (tableSourceId === messageId || tableSourceId === separateTableSourceId(messageId)) return true;
+  }
+  return false;
+}
+
 // decidedKeys: pares mesa x rascunho que o admin já decidiu (tableDraftKey). Não voltam como pendentes.
 export function buildDraftCandidates(
   draftRows: DraftRow[],
@@ -409,8 +427,9 @@ export function buildDraftCandidates(
     for (const table of activeTables) {
       if (draftRow.draft_id && decidedKeys.has(tableDraftKey(table.id, draftRow.draft_id))) continue;
       // Mesa da mesma mensagem é o próprio rascunho re-importado (sync acha por source_id e atualiza, não duplica).
-      // Com 'draft' no conjunto, a mesa sincronizada ainda não publicada casaria consigo mesma.
-      if (draftRow.import_message_id && table.source_id === draftRow.import_message_id) continue;
+      // Com 'draft' no conjunto, a mesa sincronizada ainda não publicada casaria consigo mesma. A separada
+      // ("Não é duplicata") também é da mesma mensagem: o par já foi decidido, como em isSeparateOfOriginal.
+      if (table.source_id && isOwnMessageTable(draftRow, table.source_id)) continue;
       const scored = scoreTableDuplicate(comparable, toComparable(table));
       if (scored.score >= 0.75) {
         candidates.push({
@@ -535,7 +554,7 @@ export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: numb
     const draftRows = await trx
       .selectFrom('discord_parse_cases as parse_case')
       .innerJoin('discord_import_table_drafts as draft', 'draft.id', 'parse_case.draft_id')
-      .select(['parse_case.id as parse_case_id', 'parse_case.draft_id', 'draft.normalized_payload', 'draft.parsed_payload', 'draft.import_message_id'])
+      .select(['parse_case.id as parse_case_id', 'parse_case.draft_id', 'draft.normalized_payload', 'draft.parsed_payload', 'draft.discord_message_id', 'draft.import_message_id'])
       .where('draft.status', 'in', DRAFT_QUEUE_STATUSES)
       .distinctOn('parse_case.draft_id')
       .orderBy('parse_case.draft_id')
