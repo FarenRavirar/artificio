@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import toast from 'react-hot-toast';
 import { useConfirm } from '@artificio/ui';
@@ -102,6 +102,7 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
     !draft.discord_message_id && inboxApi ? inboxApi : draftApi;
   const [drafts, setDrafts] = useState<DiscordDraft[]>([]);
   const [duplicateCounts, setDuplicateCounts] = useState<Map<string, number>>(new Map());
+  const duplicateRefreshSeqRef = useRef(0);
   const [loading, setLoading] = useState(false);
   // Fase 5 (spec 093): aba travada em status fixo (ex.: 'rejected' na aba
   // Descartados) fixa o filtro e esconde o seletor — sem lockedStatus, o
@@ -128,12 +129,15 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
   // Só os badges de duplicata. Chamada após import/sync/reparse/edição (handleDraftUpdate), porque
   // o scan no backend já commitou antes da resposta; a lista de rascunhos não é refeita.
   const refreshDuplicateCounts = useCallback(async () => {
+    // Chamadas sobrepostas: só a mais recente aplica, para resposta velha não sobrescrever a nova.
+    const seq = ++duplicateRefreshSeqRef.current;
     // Badge é enriquecimento: falha da rota nova nunca pode esconder a fila principal de rascunhos
     // (Spec 077, rollout antes da migration em beta).
     const [duplicateCandidates, draftPairCounts] = await Promise.all([
       listTableDuplicateCandidates().catch(() => []),
       discordSyncApi.listDraftDuplicateCounts().catch(() => []),
     ]);
+    if (seq !== duplicateRefreshSeqRef.current) return;
     const counts = new Map<string, number>();
     for (const candidate of duplicateCandidates) {
       if (candidate.status !== 'candidate' || !candidate.candidate_draft_id) continue;

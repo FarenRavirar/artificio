@@ -7,7 +7,7 @@ import { autoArchiveStaleTables, AUTO_ARCHIVE_AFTER_DAYS } from '../services/tab
 import { logActivity } from '../services/activityLogger.js';
 import { triggerMetaScrapeOnPublish } from '../services/metaScrapeClient.js';
 import type { TableDuplicateCandidatesTable, TableStatus, TablesTable } from '../db/types.js';
-import type { Selectable, Updateable } from 'kysely';
+import { sql, type Selectable, type Updateable } from 'kysely';
 import { z } from 'zod';
 import { DRAFT_QUEUE_STATUSES, scanTableDuplicateCandidates } from '../services/tableDuplicateDetection.js';
 import { triggerTableDuplicateScan } from '../services/duplicateScanTrigger.js';
@@ -217,8 +217,39 @@ async function isParseCaseDraftInQueue(parseCaseId: string): Promise<boolean> {
 // acima e este UPDATE); 409 sinaliza "já resolvido" sem criar feedback.
 // Reivindica antes de qualquer efeito: quem perde a corrida recebe 409 com nada aplicado.
 // Feedback entra na mesma transação, para a reversão conseguir apagá-lo pelo id devolvido.
-function claimCandidateDecision(candidate: DuplicateCandidate, decision: DuplicateDecision, adminUserId: string | null) {
-  return db.transaction().execute(async (trx) => {
+// Reimportação: um só caso de parse decide por (rascunho, mesa arquivada). O lock dura até o commit desta
+// transação; a checagem de irmãos já decididos vem depois dele, então quem espera vê a decisão do outro.
+// Devolve 'sibling_decided' quando outro caso do mesmo rascunho já decidiu esta mesa arquivada.
+function claimCandidateDecision(
+  candidate: DuplicateCandidate,
+  decision: DuplicateDecision,
+  adminUserId: string | null,
+): Promise<{ row: DuplicateCandidate; feedbackId: string | null } | null | 'sibling_decided'> {
+  return db.transaction().execute(async (trx): Promise<{ row: DuplicateCandidate; feedbackId: string | null } | null | 'sibling_decided'> => {
+    if (candidate.candidate_parse_case_id && isReimportArchivedCandidate(candidate)) {
+      const pair = await trx
+        .selectFrom('discord_parse_cases')
+        .select('draft_id')
+        .where('id', '=', candidate.candidate_parse_case_id)
+        .executeTakeFirst();
+      if (pair) {
+        await trx
+          .selectNoFrom(sql`pg_advisory_xact_lock(hashtextextended(${`mesas:reimport-claim:${pair.draft_id}:${candidate.table_id}`}, 0))`.as('lock'))
+          .execute();
+        const decidedSibling = await trx
+          .selectFrom('table_duplicate_candidates as sibling')
+          .innerJoin('discord_parse_cases as sibling_case', 'sibling_case.id', 'sibling.candidate_parse_case_id')
+          .select('sibling.id')
+          .where('sibling_case.draft_id', '=', pair.draft_id)
+          .where('sibling.table_id', '=', candidate.table_id)
+          .where('sibling.id', '<>', candidate.id)
+          .where('sibling.status', '<>', 'candidate')
+          .where(sql<boolean>`sibling.signals_json ->> 'kind' = 'reimport_archived'`)
+          .executeTakeFirst();
+        if (decidedSibling) return 'sibling_decided';
+      }
+    }
+
     const row = await trx
       .updateTable('table_duplicate_candidates')
       .set({ status: decision, reviewed_by: adminUserId, reviewed_at: new Date(), updated_at: new Date() })
@@ -267,12 +298,14 @@ async function releaseCandidateDecision(candidate: DuplicateCandidate, decision:
 // compartilhado; "Atualizar existente" aplica o conteúdo na mesa arquivada (sem desarquivar);
 // "Não é duplicata" publica o rascunho como mesa nova separada (sync sem acceptArchivedUpdate, que
 // lê a decisão 'rejected_duplicate' já gravada e cria a mesa nova; a arquivada não muda).
+// Devolve o id do rascunho decidido (a rota usa para rejeitar os irmãos depois do sucesso).
 async function applyReimportDecision(
   parseCaseId: string,
   decision: DuplicateDecision,
   adminUserId: string | null,
   adminDisplayName: string | undefined,
-): Promise<void> {
+  archivedTableId: string,
+): Promise<string> {
   const target = await db
     .selectFrom('discord_parse_cases as pc')
     .innerJoin('discord_import_table_drafts as draft', 'draft.id', 'pc.draft_id')
@@ -282,10 +315,11 @@ async function applyReimportDecision(
   if (!target) throw new DraftStateError('Rascunho desta decisão não existe mais.');
 
   // A decisão vai explícita ao sync (modo e caso decidido): um sync posterior não relê estado para decidir de novo.
+  // "Atualizar existente" leva também a mesa que o admin viu: o sync recusa se o alvo achado for outra.
   if (decision === 'confirmed_duplicate') {
     await rejectDraftsWithFeedback([target.draft_id], adminUserId, 'duplicate_decision');
   } else if (decision === 'update_existing') {
-    const options = { acceptArchivedUpdate: true, reimportDecision: { mode: 'update' as const, parseCaseId } };
+    const options = { acceptArchivedUpdate: true, reimportDecision: { mode: 'update' as const, parseCaseId, tableId: archivedTableId } };
     if (target.discord_message_id) await syncDiscordDraftToTable(target.draft_id, options);
     else await syncImportDraftToTable(target.draft_id, adminDisplayName, options);
   } else {
@@ -293,6 +327,21 @@ async function applyReimportDecision(
     if (target.discord_message_id) await syncDiscordDraftToTable(target.draft_id, options);
     else await syncImportDraftToTable(target.draft_id, adminDisplayName, options);
   }
+  return target.draft_id;
+}
+
+// Depois do efeito com sucesso, os outros casos do mesmo rascunho que ainda estavam pendentes para esta mesa
+// arquivada saem da fila como rejeitados: a decisão já foi tomada no rascunho, e a fila não pode oferecer outra.
+async function rejectSiblingReimportCandidates(archivedTableId: string, draftId: string, decidedId: string): Promise<void> {
+  await db
+    .updateTable('table_duplicate_candidates')
+    .set({ status: 'rejected_duplicate', updated_at: new Date() })
+    .where('id', '<>', decidedId)
+    .where('table_id', '=', archivedTableId)
+    .where('status', '=', 'candidate')
+    .where(sql<boolean>`signals_json ->> 'kind' = 'reimport_archived'`)
+    .where('candidate_parse_case_id', 'in', db.selectFrom('discord_parse_cases').select('id').where('draft_id', '=', draftId))
+    .execute();
 }
 
 function isDecisionValidationError(error: unknown): error is Error {
@@ -319,17 +368,22 @@ router.patch('/table-duplicate-candidates/:id', authMiddleware, async (req: Requ
     const decision = parsed.data.status;
     const adminUserId = req.user?.userId ?? null;
     const claim = await claimCandidateDecision(existing, decision, adminUserId);
+    if (claim === 'sibling_decided') {
+      return res.status(409).json({ error: 'Este rascunho já tem uma decisão para esta mesa arquivada. Atualize a lista.' });
+    }
     if (!claim) return res.status(409).json({ error: 'Candidato já foi resolvido.' });
 
     const parseCaseId = existing.candidate_parse_case_id;
     if (parseCaseId && isReimportArchivedCandidate(existing)) {
+      let draftId: string;
       try {
-        await applyReimportDecision(parseCaseId, decision, adminUserId, req.user?.name);
+        draftId = await applyReimportDecision(parseCaseId, decision, adminUserId, req.user?.name, existing.table_id);
       } catch (error: unknown) {
         await releaseCandidateDecision(existing, decision, claim.feedbackId);
         if (isDecisionValidationError(error)) return res.status(422).json({ error: error.message });
         throw error;
       }
+      await rejectSiblingReimportCandidates(existing.table_id, draftId, existing.id);
     }
 
     await triggerTableDuplicateScan('table-duplicate-decision');

@@ -26,6 +26,8 @@ const base = {
 describe('tableDuplicateDetection', () => {
   it('normaliza acentos e caixa na similaridade', () => {
     expect(textSimilarity('Máscaras de Nyarlathotep', 'mascaras de nyarlathotep')).toBe(1);
+    // Mesma chave que o pré-filtro SQL (regexp_replace(normalize(..., NFD))): Å/Ö fora da lista fixa de translate().
+    expect(textSimilarity('Åå Ööö', 'Aa Ooo')).toBe(1);
   });
 
   it('classifica cópia textual mesmo com sistema diferente', () => {
@@ -41,6 +43,31 @@ describe('tableDuplicateDetection', () => {
     );
     expect(result.signals.same_source_url).toBe(true);
     expect(result.score).toBeGreaterThanOrEqual(0.75);
+  });
+
+  describe('série numerada x mesma source_url', () => {
+    const series = { ...base, title: 'Noites em Boston (Mesa 1)', description: '', sourceUrl: 'https://example.com/form' };
+    const other = { ...series, id: 'b', title: 'Noites em Boston (Mesa 2)' };
+
+    it('entre duas mesas, mesma source_url não sofre o teto de série', () => {
+      const result = scoreTableDuplicate(series, other, { sourceUrlIsIdentity: true });
+      expect(result.signals.same_source_url).toBe(true);
+      expect(result.score).toBeGreaterThanOrEqual(0.75);
+    });
+
+    it('em rascunho (link de contato compartilhado por série) o teto continua', () => {
+      const result = scoreTableDuplicate(series, other);
+      expect(result.score).toBeLessThanOrEqual(0.74);
+    });
+
+    it('série sem source_url igual continua abaixo do limiar', () => {
+      const result = scoreTableDuplicate(
+        { ...series, sourceUrl: null },
+        { ...other, sourceUrl: null },
+        { sourceUrlIsIdentity: true },
+      );
+      expect(result.score).toBeLessThan(0.75);
+    });
   });
 
   it('mantém mesas sem relação abaixo do limiar', () => {

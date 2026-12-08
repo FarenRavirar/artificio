@@ -1086,7 +1086,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.getDrafts",
-      "line": 152
+      "line": 156
     },
     {
       "app": "mesas-frontend",
@@ -1126,7 +1126,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.listDraftDuplicateCounts",
-      "line": 135
+      "line": 138
     },
     {
       "app": "mesas-frontend",

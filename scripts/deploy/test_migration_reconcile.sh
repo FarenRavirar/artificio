@@ -68,11 +68,11 @@ assert_output_contains() {
   local label="$1" pattern="$2"; shift 2
   local out rc=0
   out="$("$@" 2>&1)" || rc=$?
-  if grep -qF "$pattern" <<< "$out"; then
+  if [[ "$rc" -eq 0 ]] && grep -qF "$pattern" <<< "$out"; then
     echo "  ok  $label"
     passed=$((passed + 1))
   else
-    echo "  FAIL $label (nao contem \"$pattern\"): $out"
+    echo "  FAIL $label (rc=$rc, nao contem \"$pattern\"): $out"
     failed=$((failed + 1))
   fi
 }
@@ -120,9 +120,18 @@ assert_output_contains "mark bem-sucedido" "OK: $STUB_VERSION marcada" \
   "$STUB_VERSION" "$STUB_COMPOSE" "db" admin mesas_rpg
 
 echo ""
-echo "=== --list: com mock (deve mostrar diff) ==="
-assert_output_contains "--list mostra pendentes" "pendentes" \
-  env MOCK_QUERY_RESULT="" \
+echo "=== --list: sem Docker, os dois caminhos de consulta stubados (deve listar a versao pendente) ==="
+# Caminho 1 (_reconcile_query): MOCK_QUERY_RESULT vazio = ledger vazio.
+# Caminho 2 (list_pending_by_set_diff -> query_schema_migrations): docker stubado no PATH; to_regclass = t, ledger vazio.
+mkdir -p "$tmpdir/bin"
+cat > "$tmpdir/bin/docker" <<'SH'
+#!/usr/bin/env bash
+case "${*: -1}" in *to_regclass*) echo t ;; esac
+exit 0
+SH
+chmod +x "$tmpdir/bin/docker"
+assert_output_contains "--list lista STUB_VERSION pendente" "$STUB_VERSION" \
+  env MOCK_QUERY_RESULT="" PATH="$tmpdir/bin:$PATH" \
   bash "$SCRIPT_DIR/reconcile_migrations.sh" --list \
   "$STUB_COMPOSE" "db" admin mesas_rpg "$STUB_MIGRATIONS_DIR"
 

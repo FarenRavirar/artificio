@@ -3577,7 +3577,7 @@
       "method": "PATCH",
       "path": "/api/v1/admin/table-duplicate-candidates/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 302,
+      "line": 351,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3586,7 +3586,7 @@
       "method": "GET",
       "path": "/api/v1/admin/tables",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 455,
+      "line": 509,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3595,7 +3595,7 @@
       "method": "DELETE",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 507,
+      "line": 561,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3604,7 +3604,7 @@
       "method": "GET",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 482,
+      "line": 536,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3613,7 +3613,7 @@
       "method": "PUT",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 395,
+      "line": 449,
       "confidence": "high",
       "kind": "express-route"
     },

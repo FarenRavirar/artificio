@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import toast from 'react-hot-toast';
@@ -112,6 +112,25 @@ describe('DiscordDraftReviewTable', () => {
     render(<DiscordDraftReviewTable />);
     expect(await screen.findByText('Mesa A')).toBeInTheDocument();
     expect(screen.getByText('Mesa C')).toBeInTheDocument();
+  });
+
+  it('refresh de duplicatas sobreposto: resposta velha não sobrescreve a mais recente', async () => {
+    let resolveStale: (rows: Array<{ draft_id: string; count: number }>) => void = () => {};
+    mockListDraftDuplicateCounts
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveStale = resolve; }))
+      .mockResolvedValueOnce([]);
+    render(<DiscordDraftReviewTable />);
+    fireEvent.click(await screen.findByText('Mesa A'));
+    // Refresh #2 (pendente, resposta velha) e refresh #3 (mais recente, responde já).
+    fireEvent.click(screen.getByTestId('btn-preview-update'));
+    fireEvent.click(screen.getByTestId('btn-preview-update'));
+    await waitFor(() => expect(mockListDraftDuplicateCounts).toHaveBeenCalledTimes(3));
+    await act(async () => {
+      resolveStale([{ draft_id: 'draft-1', count: 1 }]);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.queryByText('possível duplicata (1)')).not.toBeInTheDocument();
   });
 
   it('renderiza sem crash', async () => {

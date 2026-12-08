@@ -53,11 +53,16 @@ const reimportCandidate = {
   reviewed_at: null,
 };
 
-// Trx da reivindicação: UPDATE do candidato (returningAll) e INSERT do feedback (returning id).
+// Trx da reivindicação: lock (selectNoFrom), pai do caso (selectFrom 1), irmão já decidido (selectFrom 2),
+// UPDATE do candidato (returningAll) e INSERT do feedback (returning id).
 // Cada updateTable fica guardado por tabela, para o teste inspecionar set()/where().
-function setupTransaction(opts: { candidateRow: unknown; feedbackId?: string }) {
+function setupTransaction(opts: { candidateRow: unknown; feedbackId?: string; sibling?: unknown }) {
   const updates: Record<string, FakeChain[]> = {};
   const trx = {
+    selectNoFrom: vi.fn(() => chain()),
+    selectFrom: vi.fn()
+      .mockReturnValueOnce(chain({ draft_id: 'draft-1' }))
+      .mockReturnValue(chain(opts.sibling)),
     updateTable: vi.fn((table: string) => {
       const builder = chain(table === 'table_duplicate_candidates' ? opts.candidateRow : undefined);
       (updates[table] ??= []).push(builder);
@@ -82,6 +87,7 @@ function mockCandidateAndTarget(target: { draft_id: string; discord_message_id: 
 describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de mesa arquivada)', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(db.selectFrom).mockImplementation(() => chain() as never);
     vi.mocked(db.updateTable).mockImplementation(() => chain() as never);
     vi.mocked(db.deleteFrom).mockImplementation(() => chain() as never);
   });
@@ -124,12 +130,49 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
 
     expect(res.status).toBe(200);
     expect(updates.table_duplicate_candidates[0].set).toHaveBeenCalledWith(expect.objectContaining({ status: 'update_existing' }));
+    // A mesa que o admin viu (candidate.table_id) vai explícita ao sync: o sync recusa se achar outra.
     expect(syncDiscordDraftToTable).toHaveBeenCalledWith('draft-1', {
       acceptArchivedUpdate: true,
-      reimportDecision: { mode: 'update', parseCaseId: 'case-1' },
+      reimportDecision: { mode: 'update', parseCaseId: 'case-1', tableId: 'table-archived' },
     });
     expect(syncImportDraftToTable).not.toHaveBeenCalled();
     expect(triggerTableDuplicateScan).toHaveBeenCalledTimes(1);
+  });
+
+  it('"Atualizar existente" com a mesma reimportação já decidida em outro caso do rascunho: 409, sem efeito', async () => {
+    mockCandidateAndTarget({ draft_id: 'draft-1', discord_message_id: 'm1' });
+    const { trx } = setupTransaction({
+      candidateRow: { ...reimportCandidate, status: 'update_existing' },
+      sibling: { id: 'cand-other' },
+    });
+
+    const res = await request(app)
+      .patch('/api/v1/admin/table-duplicate-candidates/cand-1')
+      .send({ status: 'update_existing' });
+
+    expect(res.status).toBe(409);
+    // Trava por (rascunho, mesa arquivada) antes da checagem de irmãos; nenhuma reivindicação, nenhum efeito.
+    expect(trx.selectNoFrom).toHaveBeenCalledTimes(1);
+    expect(trx.updateTable).not.toHaveBeenCalled();
+    expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
+    expect(syncImportDraftToTable).not.toHaveBeenCalled();
+  });
+
+  it('decisão aplicada: os outros casos pendentes do mesmo rascunho para a mesma mesa arquivada saem como rejeitados', async () => {
+    mockCandidateAndTarget({ draft_id: 'draft-1', discord_message_id: 'm1' });
+    vi.mocked(syncDiscordDraftToTable).mockResolvedValue({ tableId: 'table-archived', created: false });
+    setupTransaction({ candidateRow: { ...reimportCandidate, status: 'update_existing' } });
+    const siblingUpdate = chain();
+    vi.mocked(db.updateTable).mockImplementation((table: unknown) => (table === 'table_duplicate_candidates' ? siblingUpdate : chain()) as never);
+
+    const res = await request(app)
+      .patch('/api/v1/admin/table-duplicate-candidates/cand-1')
+      .send({ status: 'update_existing' });
+
+    expect(res.status).toBe(200);
+    expect(siblingUpdate.set).toHaveBeenCalledWith(expect.objectContaining({ status: 'rejected_duplicate' }));
+    expect(siblingUpdate.where).toHaveBeenCalledWith('id', '<>', 'cand-1');
+    expect(siblingUpdate.where).toHaveBeenCalledWith('status', '=', 'candidate');
   });
 
   it('"Atualizar existente" em rascunho do inbox usa o sync do inbox com o nome do admin', async () => {
@@ -144,7 +187,7 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
     expect(res.status).toBe(200);
     expect(syncImportDraftToTable).toHaveBeenCalledWith('draft-1', 'Admin Teste', {
       acceptArchivedUpdate: true,
-      reimportDecision: { mode: 'update', parseCaseId: 'case-1' },
+      reimportDecision: { mode: 'update', parseCaseId: 'case-1', tableId: 'table-archived' },
     });
     expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
   });

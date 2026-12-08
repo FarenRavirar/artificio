@@ -109,6 +109,15 @@ export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplica
       onResolved?.();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Erro ao registrar decisão.');
+      setResolvingId(null);
+      return;
+    }
+    // Backend grava a decisão em todas as linhas do mesmo par de rascunhos: recarrega para irmãs não ficarem com botões.
+    try {
+      const fresh = await listDuplicateCandidates(draftId);
+      setState((prev) => (prev.draftId === draftId ? { ...prev, candidates: fresh, error: null } : prev));
+    } catch {
+      toast.error('Decisão registrada, mas a lista de candidatos não recarregou. Recarregue a página.');
     } finally {
       setResolvingId(null);
     }

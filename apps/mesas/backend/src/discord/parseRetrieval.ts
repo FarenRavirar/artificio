@@ -317,9 +317,9 @@ export async function persistDuplicateCandidatesForCase(parseCaseId: string): Pr
           .onConflict((oc) =>
             oc.columns(['parse_case_id', 'candidate_case_id']).doUpdateSet({
               score: candidate.score,
-              // Linha do scan de rascunhos mantém a marca 'draft_scan' ao ser trocada: sem ela o scan
-              // nunca mais a apagaria (o DELETE só mira source='draft_scan').
-              signals_json: sql`excluded.signals_json || (case when discord_duplicate_candidates.signals_json->>'source' = 'draft_scan' then '{"source":"draft_scan"}'::jsonb else '{}'::jsonb end)`,
+              // Linha do scan de rascunhos mantém 'draft_scan' (participação do scan) e ganha 'parser_exact'
+              // (evidência do parser). Sem a primeira o scan não a reconhece; sem a segunda o scan a sobrescreve.
+              signals_json: sql`excluded.signals_json || (case when discord_duplicate_candidates.signals_json->>'source' = 'draft_scan' then '{"source":"draft_scan","parser_exact":true}'::jsonb else '{}'::jsonb end)`,
               updated_at: new Date(),
             })
               // Linha do scan de rascunhos (source 'draft_scan') só é trocada por sinal de hash exato.

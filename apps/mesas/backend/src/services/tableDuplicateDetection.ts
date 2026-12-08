@@ -84,7 +84,13 @@ function sameTitleAndGm(left: DuplicateComparable, right: DuplicateComparable): 
   return (left.gmKeys ?? []).some((gm) => rightGm.has(gm));
 }
 
-export function scoreTableDuplicate(left: DuplicateComparable, right: DuplicateComparable): ScoredDuplicatePair {
+// sourceUrlIsIdentity: as duas pontas são mesas (não rascunho). Mesma source_url entre mesas é identidade
+// de link; em rascunho ela é o link de contato, compartilhado por série, então o teto de série sempre vale.
+export function scoreTableDuplicate(
+  left: DuplicateComparable,
+  right: DuplicateComparable,
+  options: { sourceUrlIsIdentity?: boolean } = {},
+): ScoredDuplicatePair {
   const titleSimilarity = textSimilarity(left.title, right.title);
   const descriptionSimilarity = textSimilarity(left.description, right.description);
   const sameSourceUrl = Boolean(left.sourceUrl && right.sourceUrl && left.sourceUrl === right.sourceUrl);
@@ -102,7 +108,9 @@ export function scoreTableDuplicate(left: DuplicateComparable, right: DuplicateC
   if (sameTitleGm) score = Math.max(score, 0.75);
   if (sameSystem) score += 0.08;
   // Série numerada (Mesa 1 / Mesa 2) é sessão distinta, não duplicata: nenhum sinal a leva ao limiar.
-  if (isNumberedSeries(left.title, right.title)) score = Math.min(score, 0.74);
+  // Exceção: mesma source_url entre duas mesas (medido em prod: séries têm source_url NULL).
+  const keepsSourceUrlIdentity = Boolean(options.sourceUrlIsIdentity && sameSourceUrl);
+  if (!keepsSourceUrlIdentity && isNumberedSeries(left.title, right.title)) score = Math.min(score, 0.74);
 
   return {
     score: Math.min(1, Math.max(0, score)),
@@ -180,9 +188,11 @@ async function preselectActiveTablePairs(trx: Transaction<Database>): Promise<Ar
   }>`
     WITH normalized AS (
       -- Título normalizado uma vez por linha (não por par); status 'full' = mesa publicada lotada, ainda visível.
-      SELECT *, translate(lower(title), 'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc') AS norm
+      -- Mesma chave do scorer (normalizeText): NFD e sem marcas combinantes. translate() com lista fixa deixava "Å", "ñ" etc.
+      SELECT *, regexp_replace(normalize(lower(title), NFD), '[\\u0300-\\u036f]', '', 'g') AS norm
       FROM tables
-      WHERE status IN ('active', 'full')
+      -- Arquivada entra com qualquer status (arquivar não muda status; medido em prod: 1 arquivada 'cancelled').
+      WHERE status IN ('active', 'full') OR archived_at IS NOT NULL
     )
     SELECT
       a.id AS left_id, a.title AS left_title, a.description AS left_description, a.system_id AS left_system_id, a.source_url AS left_source_url, a.source_id AS left_source_id,
@@ -238,7 +248,7 @@ export function buildTableCandidates(
   for (const { left, right } of pairs) {
     if (left.archived && right.archived) continue;
     if (isSeparateOfOriginal(left, right)) continue;
-    const scored = scoreTableDuplicate(toComparable(left), toComparable(right));
+    const scored = scoreTableDuplicate(toComparable(left), toComparable(right), { sourceUrlIsIdentity: true });
     if (scored.score >= 0.75) {
       const [tableId, candidateTableId] = left.id < right.id ? [left.id, right.id] : [right.id, left.id];
       candidates.push({ table_id: tableId, candidate_table_id: candidateTableId, score: scored.score, signals_json: scored.signals });
@@ -403,6 +413,18 @@ export const TABLE_CANDIDATE_DRAFT_IN_QUEUE = sql<boolean>`exists (
   where queue_pc.id = table_duplicate_candidates.candidate_parse_case_id
     and queue_draft.status in (${sql.join(DRAFT_QUEUE_STATUSES)}))`;
 
+// Par de rascunhos com os dois lados na fila. Referencia discord_duplicate_candidates sem alias.
+const DISCORD_PAIR_BOTH_IN_QUEUE = sql<boolean>`exists (
+  select 1 from discord_parse_cases as qa join discord_import_table_drafts as qa_draft on qa_draft.id = qa.draft_id
+  where qa.id = discord_duplicate_candidates.parse_case_id and qa_draft.status in (${sql.join(DRAFT_QUEUE_STATUSES)}))
+  and exists (
+  select 1 from discord_parse_cases as qb join discord_import_table_drafts as qb_draft on qb_draft.id = qb.draft_id
+  where qb.id = discord_duplicate_candidates.candidate_case_id and qb_draft.status in (${sql.join(DRAFT_QUEUE_STATUSES)}))`;
+
+// Evidência do parser (hash exato) numa linha que o scan também gerou. Marca própria, separada de source:
+// source='draft_scan' diz quem participa; parser_exact diz quem tem a evidência. Sem migration (JSONB).
+const PARSER_EXACT_EVIDENCE = sql<boolean>`coalesce(discord_duplicate_candidates.signals_json->>'parser_exact', '') = 'true'`;
+
 export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: number; draftPairs: number }> {
   return db.transaction().execute(async (trx) => {
     await sql`SELECT pg_advisory_xact_lock(hashtextextended(${TABLE_DUPLICATE_SCAN_LOCK_KEY}, 0))`.execute(trx);
@@ -414,7 +436,7 @@ export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: numb
     const activeTableRows = await trx
       .selectFrom('tables')
       .select(['id', 'title', 'description', 'system_id', 'source_url', 'source_id', 'gm_id', 'actual_gm_name', 'master_display_name', 'publisher_role', 'archived_at'])
-      .where('status', 'in', ['active', 'full'])
+      .where((eb) => eb.or([eb('status', 'in', ['active', 'full']), eb('archived_at', 'is not', null)]))
       .execute();
     const activeTables: ActiveTableRow[] = activeTableRows.map((row) => ({ ...row, archived: row.archived_at !== null }));
 
@@ -464,19 +486,20 @@ export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: numb
     if (keptTableIds.length > 0) staleTableRows = staleTableRows.where(sql<boolean>`id <> all(${keptTableIds}::uuid[])`);
     await staleTableRows.execute();
 
-    // Só mexe no que este scan gerou (source=draft_scan); pares do parser por hash exato ficam intactos.
+    // Só mexe no que este scan gerou (source=draft_scan). Linha com evidência de hash exato do parser
+    // (parser_exact) não é sobrescrita; some só quando um dos rascunhos sai da fila.
     const keptPairIds: string[] = [];
     for (const batch of chunkRows(draftPairs)) {
       const rows = await trx.insertInto('discord_duplicate_candidates').values(batch)
         .onConflict((oc) => oc.columns(['parse_case_id', 'candidate_case_id'])
           .doUpdateSet((eb) => ({ score: eb.ref('excluded.score'), signals_json: eb.ref('excluded.signals_json'), updated_at: new Date() }))
-          .where(sql<boolean>`discord_duplicate_candidates.status = 'candidate' and discord_duplicate_candidates.signals_json->>'source' = 'draft_scan'`))
+          .where(sql<boolean>`discord_duplicate_candidates.status = 'candidate' and discord_duplicate_candidates.signals_json->>'source' = 'draft_scan' and not ${PARSER_EXACT_EVIDENCE}`))
         .returning('id').execute();
       keptPairIds.push(...rows.map((row) => row.id));
     }
     let stalePairRows = trx.deleteFrom('discord_duplicate_candidates')
       .where('status', '=', 'candidate')
-      .where(sql<boolean>`signals_json->>'source' = 'draft_scan'`);
+      .where(sql<boolean>`signals_json->>'source' = 'draft_scan' and not (${PARSER_EXACT_EVIDENCE} and ${DISCORD_PAIR_BOTH_IN_QUEUE})`);
     if (keptPairIds.length > 0) stalePairRows = stalePairRows.where(sql<boolean>`id <> all(${keptPairIds}::uuid[])`);
     await stalePairRows.execute();
 

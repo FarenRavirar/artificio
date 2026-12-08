@@ -48,17 +48,18 @@ describe('DuplicatesTab', () => {
   });
 
   it('registra decisão humana e atualiza o status local', async () => {
-    const resolveDuplicateCandidate = vi.fn().mockResolvedValue({
+    const decided = {
       ...baseCandidate,
-      status: 'rejected_duplicate',
+      status: 'rejected_duplicate' as const,
       reviewed_by: 'admin-test',
       reviewed_at: '2026-07-01T01:00:00Z',
-    });
+    };
+    const resolveDuplicateCandidate = vi.fn().mockResolvedValue(decided);
 
     render(
       <DuplicatesTab
         draftId="draft-1"
-        listDuplicateCandidates={vi.fn().mockResolvedValue([baseCandidate])}
+        listDuplicateCandidates={vi.fn().mockResolvedValueOnce([baseCandidate]).mockResolvedValue([decided])}
         resolveDuplicateCandidate={resolveDuplicateCandidate}
       />,
     );
@@ -71,6 +72,32 @@ describe('DuplicatesTab', () => {
     });
     expect(screen.getByText('Rejeitada (não é duplicata)')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Não é duplicata' })).not.toBeInTheDocument();
+  });
+
+  it('recarrega candidatos após decidir para linhas irmãs do mesmo par não ficarem com botões', async () => {
+    const sibling = { ...baseCandidate, id: 'dup-2' };
+    const decidedFirst = { ...baseCandidate, status: 'rejected_duplicate' as const };
+    const decidedSibling = { ...sibling, status: 'rejected_duplicate' as const };
+    const listDuplicateCandidates = vi.fn()
+      .mockResolvedValueOnce([baseCandidate, sibling])
+      .mockResolvedValue([decidedFirst, decidedSibling]);
+    const resolveDuplicateCandidate = vi.fn().mockResolvedValue(decidedFirst);
+
+    render(
+      <DuplicatesTab
+        draftId="draft-1"
+        listDuplicateCandidates={listDuplicateCandidates}
+        resolveDuplicateCandidate={resolveDuplicateCandidate}
+      />,
+    );
+
+    const buttons = await screen.findAllByRole('button', { name: 'Não é duplicata' });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+
+    await waitFor(() => expect(listDuplicateCandidates).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Não é duplicata' })).not.toBeInTheDocument());
+    expect(screen.getAllByText('Rejeitada (não é duplicata)')).toHaveLength(2);
   });
 
   it('mostra estado vazio quando nao ha candidatos', async () => {
