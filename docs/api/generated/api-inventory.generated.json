@@ -2929,7 +2929,7 @@
       "method": "GET",
       "path": "/api/v1/admin/discord/drafts/:id/duplicates",
       "sourceFile": "apps/mesas/backend/src/routes/discord/duplicates.ts",
-      "line": 115,
+      "line": 121,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2983,7 +2983,7 @@
       "method": "GET",
       "path": "/api/v1/admin/discord/drafts/duplicate-counts",
       "sourceFile": "apps/mesas/backend/src/routes/discord/duplicates.ts",
-      "line": 87,
+      "line": 88,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3010,7 +3010,7 @@
       "method": "PATCH",
       "path": "/api/v1/admin/discord/duplicate-candidates/:id",
       "sourceFile": "apps/mesas/backend/src/routes/discord/duplicates.ts",
-      "line": 151,
+      "line": 157,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3577,7 +3577,7 @@
       "method": "PATCH",
       "path": "/api/v1/admin/table-duplicate-candidates/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 284,
+      "line": 302,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3586,7 +3586,7 @@
       "method": "GET",
       "path": "/api/v1/admin/tables",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 433,
+      "line": 455,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3595,7 +3595,7 @@
       "method": "DELETE",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 485,
+      "line": 507,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3604,7 +3604,7 @@
       "method": "GET",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 460,
+      "line": 482,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3613,7 +3613,7 @@
       "method": "PUT",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 373,
+      "line": 395,
       "confidence": "high",
       "kind": "express-route"
     },

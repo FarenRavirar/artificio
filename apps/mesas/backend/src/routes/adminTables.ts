@@ -9,7 +9,7 @@ import { triggerMetaScrapeOnPublish } from '../services/metaScrapeClient.js';
 import type { TableDuplicateCandidatesTable, TableStatus, TablesTable } from '../db/types.js';
 import type { Selectable, Updateable } from 'kysely';
 import { z } from 'zod';
-import { scanTableDuplicateCandidates } from '../services/tableDuplicateDetection.js';
+import { DRAFT_QUEUE_STATUSES, scanTableDuplicateCandidates } from '../services/tableDuplicateDetection.js';
 import { triggerTableDuplicateScan } from '../services/duplicateScanTrigger.js';
 import { syncDiscordDraftToTable, DiscordDraftSyncValidationError } from '../discord/syncDiscordDraftToTable.js';
 import { syncImportDraftToTable, DraftSyncValidationError } from '../inbox/syncImportDraftToTable.js';
@@ -161,6 +161,13 @@ router.get('/tables/duplicates', authMiddleware, async (req: Request, res: Respo
       .leftJoin('tables as other_table', 'other_table.id', 'candidate.candidate_table_id')
       .leftJoin('discord_parse_cases as parse_case', 'parse_case.id', 'candidate.candidate_parse_case_id')
       .leftJoin('discord_import_table_drafts as draft', 'draft.id', 'parse_case.draft_id')
+      // Pendente de rascunho que saiu da fila (rejeitado, sincronizado) não aparece: mesma regra do scan.
+      // Decisão já tomada fica como histórico.
+      .where((eb) => eb.or([
+        eb('candidate.status', '<>', 'candidate'),
+        eb('candidate.candidate_parse_case_id', 'is', null),
+        eb('draft.status', 'in', DRAFT_QUEUE_STATUSES),
+      ]))
       .select([
         'candidate.id', 'candidate.score', 'candidate.signals_json', 'candidate.status',
         'candidate.reviewed_by', 'candidate.reviewed_at', 'candidate.created_at',
@@ -192,6 +199,17 @@ type DuplicateDecision = z.infer<typeof duplicateDecisionSchema>['status'];
 function isReimportArchivedCandidate(candidate: DuplicateCandidate): boolean {
   const signals = candidate.signals_json as Record<string, unknown> | null;
   return signals?.kind === 'reimport_archived';
+}
+
+async function isParseCaseDraftInQueue(parseCaseId: string): Promise<boolean> {
+  const row = await db
+    .selectFrom('discord_parse_cases as pc')
+    .innerJoin('discord_import_table_drafts as draft', 'draft.id', 'pc.draft_id')
+    .select('pc.id')
+    .where('pc.id', '=', parseCaseId)
+    .where('draft.status', 'in', DRAFT_QUEUE_STATUSES)
+    .executeTakeFirst();
+  return row !== undefined;
 }
 
 // Achado bot review PR #159: filtrar por status='candidate' na própria
@@ -293,6 +311,10 @@ router.patch('/table-duplicate-candidates/:id', authMiddleware, async (req: Requ
       .where('id', '=', req.params.id)
       .executeTakeFirst();
     if (!existing) return res.status(404).json({ error: 'Candidato de duplicata não encontrado.' });
+    // Rascunho que saiu da fila: a lista já não mostra o candidato; decidir daria 422 no efeito.
+    if (existing.status === 'candidate' && existing.candidate_parse_case_id && !(await isParseCaseDraftInQueue(existing.candidate_parse_case_id))) {
+      return res.status(409).json({ error: 'Rascunho desta duplicata já saiu da fila.' });
+    }
 
     const decision = parsed.data.status;
     const adminUserId = req.user?.userId ?? null;

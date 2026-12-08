@@ -6,6 +6,7 @@ import type { Database, DiscordDuplicateCandidateStatus } from '../../db/types.j
 import { requireAdmin } from '../../middleware/auth.js';
 import { parseFeedbackContractSchema } from '../../discord/parseLearning.js';
 import { lockTableDuplicateScan } from '../../services/tableDuplicateScanLock.js';
+import { DRAFT_QUEUE_STATUSES } from '../../services/tableDuplicateDetection.js';
 
 const router = Router();
 
@@ -90,10 +91,15 @@ router.get('/duplicate-counts', requireAdmin, async (_req: Request, res: Respons
       .selectFrom('discord_duplicate_candidates as dc')
       .innerJoin('discord_parse_cases as parse_case', 'parse_case.id', 'dc.parse_case_id')
       .innerJoin('discord_parse_cases as candidate_case', 'candidate_case.id', 'dc.candidate_case_id')
+      .innerJoin('discord_import_table_drafts as parse_draft', 'parse_draft.id', 'parse_case.draft_id')
+      .leftJoin('discord_import_table_drafts as candidate_draft', 'candidate_draft.id', 'candidate_case.draft_id')
       .select(['parse_case.draft_id'])
       .select(sql<string>`count(distinct coalesce(candidate_case.draft_id::text, candidate_case.id::text))`.as('count'))
       .where('dc.status', '=', 'candidate')
       .where('parse_case.draft_id', 'is not', null)
+      // Rascunho que saiu da fila (dos dois lados do par) não conta, como não aparece na lista.
+      .where('parse_draft.status', 'in', DRAFT_QUEUE_STATUSES)
+      .where((eb) => eb.or([eb('candidate_draft.id', 'is', null), eb('candidate_draft.status', 'in', DRAFT_QUEUE_STATUSES)]))
       .where('parse_case.id', '=', (eb) => eb
         .selectFrom('discord_parse_cases as latest')
         .select('latest.id')

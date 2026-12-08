@@ -2336,7 +2336,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authenticatedFetch",
-      "line": 570
+      "line": 579
     },
     {
       "app": "mesas-frontend",

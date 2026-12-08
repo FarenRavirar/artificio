@@ -15,60 +15,10 @@ import { db } from '../../db/index.js';
 import { TableRepository } from '../../repositories/tableRepository.js';
 import { recordDraftParseCase } from '../parseLearning.js';
 import { ArchivedTableDecisionError, DraftStateError } from '../syncHelpers.js';
-import { separateTableSourceId } from '../separateTableSourceId.js';
 import { syncDiscordDraftToTable } from '../syncDiscordDraftToTable.js';
 import { syncImportDraftToTable } from '../../inbox/syncImportDraftToTable.js';
-
-// Chain fake: qualquer método devolve o próprio builder; executeTakeFirst devolve `value`.
-function row(value: unknown) {
-  const chain: Record<string, unknown> = {};
-  for (const method of ['select', 'selectAll', 'where', 'innerJoin', 'orderBy', 'limit', 'values', 'onConflict', 'set', 'returning', 'returningAll']) {
-    chain[method] = vi.fn(() => chain);
-  }
-  chain.executeTakeFirst = vi.fn(async () => value);
-  chain.execute = vi.fn(async () => []);
-  return chain as Record<string, Mock>;
-}
-
-function insertCapture() {
-  const values: unknown[] = [];
-  const chain: Record<string, unknown> = {};
-  chain.values = (v: unknown) => { values.push(v); return chain; };
-  chain.onConflict = () => chain;
-  chain.execute = async () => [];
-  return { chain, values };
-}
-
-const payload = {
-  table: {
-    title: 'Maldição de Strahd', description: 'Texto', system_id: 'sys', type: 'campanha', modality: 'online',
-    price_type: 'gratuita', slots_total: 4, host_discord_id: '1', day_of_week: 'to_define', start_time: null,
-  },
-  source: { author_name: 'Napion' },
-  missing_fields: [],
-};
-
-const SEPARATE_ID = separateTableSourceId('m1');
-
-function draftRow(extra: Record<string, unknown> = {}) {
-  return row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload, image_upload_attempts: 0, ...extra });
-}
-
-// Transação: trx com as operações que o sync usa; `overrides` troca uma delas (ex.: lookup concorrente).
-function trxWith(overrides: Record<string, unknown> = {}) {
-  const trx = {
-    updateTable: vi.fn(() => row(undefined)),
-    insertInto: vi.fn(() => row(undefined)),
-    deleteFrom: vi.fn(() => row(undefined)),
-    selectNoFrom: vi.fn(() => row(undefined)),
-    selectFrom: vi.fn(() => row(undefined)),
-    ...overrides,
-  };
-  vi.mocked(db.transaction).mockReturnValue({ execute: async (fn: (t: unknown) => Promise<unknown>) => fn(trx) } as never);
-  return trx;
-}
-
-const archivedOriginal = () => row({ id: 'table-archived', title: 'Maldição de Strahd', archived_at: new Date('2026-06-01'), source_id: 'm1' });
+import { insertCapture } from '../../__tests__/fixtures/kyselyFakes.js';
+import { SEPARATE_ID, archivedOriginal, draftRow, payload, row, trxWith } from './fixtures/syncFixtures.js';
 
 describe('decisão de reimportação persistida (item 1)', () => {
   beforeEach(() => {

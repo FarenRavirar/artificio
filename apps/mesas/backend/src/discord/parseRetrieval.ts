@@ -238,9 +238,10 @@ export async function loadRetrievalContextForCurrent(current: RetrievalCurrentCa
       ) AS has_discard_feedback
     FROM discord_parse_cases candidate
     WHERE candidate.id <> ${current.id}
-      AND (candidate.draft_id IS NULL OR ${current.draft_id} IS NULL OR candidate.draft_id <> ${current.draft_id})
-      AND (candidate.discord_message_id IS NULL OR ${current.discord_message_id} IS NULL OR candidate.discord_message_id <> ${current.discord_message_id})
-      AND (candidate.import_message_id IS NULL OR ${current.import_message_id} IS NULL OR candidate.import_message_id <> ${current.import_message_id})
+      -- Parâmetro em IS NULL precisa de tipo explícito: sem ::uuid o Postgres não infere (42P18) e a query inteira falha.
+      AND (candidate.draft_id IS NULL OR ${current.draft_id}::uuid IS NULL OR candidate.draft_id <> ${current.draft_id})
+      AND (candidate.discord_message_id IS NULL OR ${current.discord_message_id}::uuid IS NULL OR candidate.discord_message_id <> ${current.discord_message_id})
+      AND (candidate.import_message_id IS NULL OR ${current.import_message_id}::uuid IS NULL OR candidate.import_message_id <> ${current.import_message_id})
       AND (
         candidate.raw_hash = ${current.raw_hash}
         OR candidate.normalized_hash = ${current.normalized_hash}
@@ -316,11 +317,12 @@ export async function persistDuplicateCandidatesForCase(parseCaseId: string): Pr
           .onConflict((oc) =>
             oc.columns(['parse_case_id', 'candidate_case_id']).doUpdateSet({
               score: candidate.score,
-              signals_json: candidate.signals,
+              // Linha do scan de rascunhos mantém a marca 'draft_scan' ao ser trocada: sem ela o scan
+              // nunca mais a apagaria (o DELETE só mira source='draft_scan').
+              signals_json: sql`excluded.signals_json || (case when discord_duplicate_candidates.signals_json->>'source' = 'draft_scan' then '{"source":"draft_scan"}'::jsonb else '{}'::jsonb end)`,
               updated_at: new Date(),
             })
-              // Linha do scan de rascunhos (source 'draft_scan') só é trocada por sinal de hash exato;
-              // senão ela perderia a marca e nunca mais seria apagada pelo scan.
+              // Linha do scan de rascunhos (source 'draft_scan') só é trocada por sinal de hash exato.
               .where(sql<boolean>`discord_duplicate_candidates.signals_json->>'source' is distinct from 'draft_scan' or ${candidate.signals.raw_hash_exact || candidate.signals.normalized_hash_exact}`),
           )
           .execute();

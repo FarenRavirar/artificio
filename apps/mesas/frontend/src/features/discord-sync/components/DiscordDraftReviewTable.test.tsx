@@ -27,6 +27,7 @@ const mockReparseDraft = vi.fn();
 const mockPurgeRejected = vi.fn();
 const mockRestoreDraft = vi.fn();
 const mockListTableDuplicates = vi.fn();
+const mockListDraftDuplicateCounts = vi.fn();
 
 vi.mock('../../admin/api/tableDuplicatesApi', () => ({
   listTableDuplicateCandidates: (...args: unknown[]) => mockListTableDuplicates(...args),
@@ -35,7 +36,7 @@ vi.mock('../../admin/api/tableDuplicatesApi', () => ({
 vi.mock('../api/discordSyncApi', () => ({
   discordSyncApi: {
     getDrafts: (...args: unknown[]) => mockGetDrafts(...args),
-    listDraftDuplicateCounts: () => Promise.resolve([]),
+    listDraftDuplicateCounts: (...args: unknown[]) => mockListDraftDuplicateCounts(...args),
     listDuplicateCandidates: () => Promise.resolve([]),
     resolveDuplicateCandidate: () => Promise.resolve(),
     syncReady: (...args: unknown[]) => mockSyncReady(...args),
@@ -102,6 +103,15 @@ describe('DiscordDraftReviewTable', () => {
     vi.clearAllMocks();
     mockGetDrafts.mockResolvedValue(mockDrafts);
     mockListTableDuplicates.mockResolvedValue([]);
+    mockListDraftDuplicateCounts.mockResolvedValue([]);
+  });
+
+  it('mantem a fila de rascunhos quando a contagem de duplicatas falha (resposta invalida)', async () => {
+    // A validação do formato lança dentro de listDraftDuplicateCounts; o .catch do refresh cai no fallback.
+    mockListDraftDuplicateCounts.mockRejectedValueOnce(new Error('Contagem de duplicatas de rascunho em formato inesperado.'));
+    render(<DiscordDraftReviewTable />);
+    expect(await screen.findByText('Mesa A')).toBeInTheDocument();
+    expect(screen.getByText('Mesa C')).toBeInTheDocument();
   });
 
   it('renderiza sem crash', async () => {

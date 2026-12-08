@@ -26,7 +26,10 @@ vi.mock('../middleware/auth', () => ({
   },
 }));
 vi.mock('../services/activityLogger', () => ({ logActivity: vi.fn() }));
-vi.mock('../services/tableDuplicateDetection', () => ({ scanTableDuplicateCandidates: vi.fn() }));
+vi.mock('../services/tableDuplicateDetection', () => ({
+  scanTableDuplicateCandidates: vi.fn(),
+  DRAFT_QUEUE_STATUSES: ['draft', 'ready', 'needs_review'],
+}));
 
 import adminTablesRoutes, { parseAdminTableUpdate } from './adminTables.js';
 import { db } from '../db/index.js';

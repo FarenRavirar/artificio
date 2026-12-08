@@ -6,18 +6,8 @@ import { db } from '../../db/index.js';
 import { syncDiscordDraftToTable } from '../../discord/syncDiscordDraftToTable.js';
 import { syncImportDraftToTable } from '../../inbox/syncImportDraftToTable.js';
 import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
-
-// Chain fake de Kysely: métodos devolvem o próprio builder (vi.fn, para inspecionar argumentos);
-// executeTakeFirst devolve `first`, execute devolve `rows`.
-function chain(first?: unknown, rows: unknown = []) {
-  const builder: Record<string, unknown> = {};
-  for (const method of ['selectAll', 'select', 'innerJoin', 'where', 'set', 'returningAll', 'returning', 'values', 'onConflict', 'orderBy', 'limit', 'forUpdate']) {
-    builder[method] = vi.fn(() => builder);
-  }
-  builder.execute = vi.fn(async () => rows);
-  builder.executeTakeFirst = vi.fn(async () => first);
-  return builder;
-}
+import { fakeChain as chain } from '../../__tests__/fixtures/kyselyFakes.js';
+import { DRAFT_QUEUE_STATUSES } from '../../services/tableDuplicateDetection.js';
 
 type FakeChain = ReturnType<typeof chain>;
 
@@ -79,11 +69,12 @@ function setupTransaction(opts: { candidateRow: unknown; feedbackId?: string }) 
   return { trx, updates };
 }
 
-// Sequência de selectFrom da rota: 1) candidato, 2) alvo (parse case x rascunho), nessa ordem.
+// Sequência de selectFrom da rota: 1) candidato, 2) guarda (rascunho ainda na fila), 3) alvo (parse case x rascunho).
 function mockCandidateAndTarget(target: { draft_id: string; discord_message_id: string | null }) {
   const targetBuilder = chain(target);
   vi.mocked(db.selectFrom)
     .mockReturnValueOnce(chain(reimportCandidate) as never)
+    .mockReturnValueOnce(chain({ id: 'case-1' }) as never)
     .mockReturnValueOnce(targetBuilder as never);
   return targetBuilder;
 }
@@ -182,7 +173,9 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
   });
 
   it('candidato já resolvido: 409 na reivindicação, sem nenhum efeito', async () => {
-    const selectSpy = vi.mocked(db.selectFrom).mockReturnValueOnce(chain(reimportCandidate) as never);
+    const selectSpy = vi.mocked(db.selectFrom)
+      .mockReturnValueOnce(chain(reimportCandidate) as never)
+      .mockReturnValueOnce(chain({ id: 'case-1' }) as never);
     const { trx } = setupTransaction({ candidateRow: undefined });
 
     const res = await request(app)
@@ -190,7 +183,8 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
       .send({ status: 'update_existing' });
 
     expect(res.status).toBe(409);
-    expect(selectSpy).toHaveBeenCalledTimes(1);
+    expect(res.body.error).toBe('Candidato já foi resolvido.');
+    expect(selectSpy).toHaveBeenCalledTimes(2);
     expect(trx.insertInto).not.toHaveBeenCalled();
     expect(db.updateTable).not.toHaveBeenCalled();
     expect(db.deleteFrom).not.toHaveBeenCalled();
@@ -240,6 +234,46 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
     expect(res.status).toBe(200);
     expect(syncImportDraftToTable).toHaveBeenCalledWith('draft-1', 'Admin Teste', { reimportDecision: { mode: 'separate', parseCaseId: 'case-1' } });
     expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
+  });
+
+  it('rascunho que saiu da fila: 409 sem reivindicar nem aplicar efeito (em vez de 422 no sync)', async () => {
+    vi.mocked(db.selectFrom)
+      .mockReturnValueOnce(chain(reimportCandidate) as never)
+      // Guarda: o rascunho do candidato não está mais na fila (ex.: rejeitado em lote).
+      .mockReturnValueOnce(chain(undefined) as never);
+    const { trx } = setupTransaction({ candidateRow: { ...reimportCandidate, status: 'update_existing' }, feedbackId: 'fb-1' });
+
+    const res = await request(app)
+      .patch('/api/v1/admin/table-duplicate-candidates/cand-1')
+      .send({ status: 'update_existing' });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('Rascunho desta duplicata já saiu da fila.');
+    expect(db.transaction).not.toHaveBeenCalled();
+    expect(trx.updateTable).not.toHaveBeenCalled();
+    expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
+    expect(syncImportDraftToTable).not.toHaveBeenCalled();
+    expect(triggerTableDuplicateScan).not.toHaveBeenCalled();
+  });
+
+  it('lista filtra candidato de rascunho pelo status do rascunho na fila (candidato sem rascunho passa)', async () => {
+    const listBuilder = chain(undefined, []);
+    vi.mocked(db.selectFrom).mockReturnValueOnce(listBuilder as never);
+
+    const res = await request(app).get('/api/v1/admin/tables/duplicates');
+
+    expect(res.status).toBe(200);
+    const predicate = listBuilder.where.mock.calls.map((args) => args[0]).find((arg) => typeof arg === 'function') as (eb: unknown) => unknown;
+    expect(predicate).toBeDefined();
+    // eb falso: registra cada comparação e devolve a árvore do or().
+    const eb = Object.assign((...args: unknown[]) => ({ args }), { or: (exprs: unknown[]) => ({ or: exprs }) });
+    expect(predicate(eb)).toEqual({
+      or: [
+        { args: ['candidate.status', '<>', 'candidate'] },
+        { args: ['candidate.candidate_parse_case_id', 'is', null] },
+        { args: ['draft.status', 'in', DRAFT_QUEUE_STATUSES] },
+      ],
+    });
   });
 
   it('"Não é duplicata" com falha na publicação: 422 com o motivo, candidato volta a candidate e feedback sai', async () => {

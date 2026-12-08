@@ -390,6 +390,19 @@ export function chunkRows<T>(rows: T[], size = INSERT_BATCH_SIZE): T[][] {
 // atual e um scan antigo que termina depois não reinsere um conjunto velho.
 export const TABLE_DUPLICATE_SCAN_LOCK_KEY = 'table_duplicate_scan';
 
+// Rascunho na fila = status que o scan e a lista tratam como pendente. Definição única: lista, PATCH,
+// badge e scan consultam esta constante. Rascunho que sai (rejeitado, sincronizado, descartado) tira
+// os candidatos dele da fila; restaurado antes do scan, eles voltam.
+export const DRAFT_QUEUE_STATUSES = ['draft', 'ready', 'needs_review'] as const;
+
+// Linha de candidato cujo rascunho (via parse_case) está na fila. Referencia table_duplicate_candidates
+// sem alias: usar só em statement que a tem como tabela principal (DELETE do scan).
+export const TABLE_CANDIDATE_DRAFT_IN_QUEUE = sql<boolean>`exists (
+  select 1 from discord_parse_cases as queue_pc
+  join discord_import_table_drafts as queue_draft on queue_draft.id = queue_pc.draft_id
+  where queue_pc.id = table_duplicate_candidates.candidate_parse_case_id
+    and queue_draft.status in (${sql.join(DRAFT_QUEUE_STATUSES)}))`;
+
 export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: number; draftPairs: number }> {
   return db.transaction().execute(async (trx) => {
     await sql`SELECT pg_advisory_xact_lock(hashtextextended(${TABLE_DUPLICATE_SCAN_LOCK_KEY}, 0))`.execute(trx);
@@ -409,7 +422,7 @@ export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: numb
       .selectFrom('discord_parse_cases as parse_case')
       .innerJoin('discord_import_table_drafts as draft', 'draft.id', 'parse_case.draft_id')
       .select(['parse_case.id as parse_case_id', 'parse_case.draft_id', 'draft.normalized_payload', 'draft.parsed_payload'])
-      .where('draft.status', 'in', ['draft', 'ready', 'needs_review'])
+      .where('draft.status', 'in', DRAFT_QUEUE_STATUSES)
       .distinctOn('parse_case.draft_id')
       .orderBy('parse_case.draft_id')
       .orderBy('parse_case.created_at', 'desc')
@@ -442,9 +455,11 @@ export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: numb
         .returning('id').execute();
       keptTableIds.push(...rows.map((row) => row.id));
     }
+    // Reimportação de arquivada (kind) só sai com o rascunho: enquanto ele está na fila, o scan não a apaga
+    // (o scan não a regenera). Rascunho que saiu da fila tem a linha removida aqui, como qualquer candidato velho.
     let staleTableRows = trx.deleteFrom('table_duplicate_candidates')
       .where('status', '=', 'candidate')
-      .where(sql<boolean>`coalesce(signals_json->>'kind', '') <> 'reimport_archived'`);
+      .where(sql<boolean>`not (coalesce(signals_json->>'kind', '') = 'reimport_archived' and ${TABLE_CANDIDATE_DRAFT_IN_QUEUE})`);
     // Um parâmetro array em vez de `in (...)`: sem teto de parâmetros por lista.
     if (keptTableIds.length > 0) staleTableRows = staleTableRows.where(sql<boolean>`id <> all(${keptTableIds}::uuid[])`);
     await staleTableRows.execute();

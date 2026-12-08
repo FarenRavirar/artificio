@@ -94,6 +94,25 @@ describe('discordSyncApi', () => {
     });
   });
 
+  describe('listDraftDuplicateCounts', () => {
+    it('faz GET /drafts/duplicate-counts e retorna contagens', async () => {
+      fetchMock.mockResolvedValue(okJson([{ draft_id: 'd1', count: 2 }]));
+      const result = await discordSyncApi.listDraftDuplicateCounts();
+      expect(fetchMock.mock.calls[0][0]).toContain('/drafts/duplicate-counts');
+      expect(result).toEqual([{ draft_id: 'd1', count: 2 }]);
+    });
+
+    it.each([
+      ['data null', null],
+      ['objeto no lugar de lista', { draft_id: 'd1', count: 2 }],
+      ['item nulo', [null]],
+      ['count ausente', [{ draft_id: 'd1' }]],
+    ])('lanca erro quando resposta e invalida (%s)', async (_label, data) => {
+      fetchMock.mockResolvedValue(okJson(data));
+      await expect(discordSyncApi.listDraftDuplicateCounts()).rejects.toThrow('formato inesperado');
+    });
+  });
+
   describe('getSources', () => {
     it('faz GET /sources', async () => {
       fetchMock.mockResolvedValue(okJson([]));
