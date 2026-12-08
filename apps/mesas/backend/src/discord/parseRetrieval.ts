@@ -1,6 +1,7 @@
 import { sql } from 'kysely';
 import { db } from '../db/index.js';
 import type { DiscordParseCase } from '../db/types.js';
+import { draftPairKey, loadDecidedDraftPairKeys } from '../services/tableDuplicateDetection.js';
 
 export type RetrievedExampleGroup =
   | 'duplicate_candidates'
@@ -285,7 +286,21 @@ export async function persistDuplicateCandidatesForCase(parseCaseId: string): Pr
     const context = await loadRetrievalContext(parseCaseId);
     if (!context) return;
 
+    // Reparse grava parse_case novo para o mesmo rascunho: o UNIQUE por case não barra o par já
+    // decidido. Pula candidato cujo par de rascunhos já tem decisão (qualquer case, qualquer sentido).
+    const [caseRow, decidedKeys] = await Promise.all([
+      db.selectFrom('discord_parse_cases').select('draft_id').where('id', '=', parseCaseId).executeTakeFirst(),
+      loadDecidedDraftPairKeys(),
+    ]);
+    const candidateIds = context.duplicate_candidates.slice(0, 10).map((candidate) => candidate.id);
+    const candidateRows = candidateIds.length > 0
+      ? await db.selectFrom('discord_parse_cases').select(['id', 'draft_id']).where('id', 'in', candidateIds).execute()
+      : [];
+    const draftOfCase = new Map(candidateRows.map((row) => [row.id, row.draft_id]));
+
     for (const candidate of context.duplicate_candidates.slice(0, 10)) {
+      const candidateDraftId = draftOfCase.get(candidate.id) ?? null;
+      if (caseRow?.draft_id && candidateDraftId && decidedKeys.has(draftPairKey(caseRow.draft_id, candidateDraftId))) continue;
       await db
         .insertInto('discord_duplicate_candidates')
         .values({
@@ -299,7 +314,10 @@ export async function persistDuplicateCandidatesForCase(parseCaseId: string): Pr
             score: candidate.score,
             signals_json: candidate.signals,
             updated_at: new Date(),
-          }),
+          })
+            // Linha do scan de rascunhos (source 'draft_scan') só é trocada por sinal de hash exato;
+            // senão ela perderia a marca e nunca mais seria apagada pelo scan.
+            .where(sql<boolean>`discord_duplicate_candidates.signals_json->>'source' is distinct from 'draft_scan' or ${candidate.signals.raw_hash_exact || candidate.signals.normalized_hash_exact}`),
         )
         .execute();
     }

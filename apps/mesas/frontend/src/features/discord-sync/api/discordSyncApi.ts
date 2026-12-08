@@ -640,6 +640,9 @@ export const discordSyncApi = {
   listDuplicateCandidates: async (draftId: string) =>
     parseDuplicateCandidates(await apiFetch<unknown>(`/drafts/${draftId}/duplicates`)),
 
+  listDraftDuplicateCounts: async () =>
+    apiFetch<Array<{ draft_id: string; count: number }>>('/drafts/duplicate-counts'),
+
   resolveDuplicateCandidate: async (candidateId: string, status: DuplicateCandidateDecision) =>
     parseDuplicateCandidate(await apiFetch<unknown>(`/duplicate-candidates/${candidateId}`, { method: 'PATCH', body: JSON.stringify({ status }) })),
 

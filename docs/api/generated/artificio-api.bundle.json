@@ -7,10 +7,10 @@
     "downloads": 108,
     "glossario": 50,
     "links": 22,
-    "mesas": 206,
+    "mesas": 207,
     "site": 58
   },
-  "total": 497,
+  "total": 498,
   "operations": [
     {
       "app": "accounts",
@@ -3252,6 +3252,18 @@
       "auth": "admin",
       "consumers": [],
       "operationId": "patchapi_v1_admin_discord_drafts_batch"
+    },
+    {
+      "app": "mesas",
+      "method": "GET",
+      "path": "/api/v1/admin/discord/drafts/duplicate-counts",
+      "summary": "Consulta api v1 admin discord drafts duplicate-counts",
+      "owner": "mesas",
+      "scope": "admin",
+      "status": "active",
+      "auth": "admin",
+      "consumers": [],
+      "operationId": "getapi_v1_admin_discord_drafts_duplicate_counts"
     },
     {
       "app": "mesas",

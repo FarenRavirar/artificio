@@ -35,6 +35,9 @@ vi.mock('../../admin/api/tableDuplicatesApi', () => ({
 vi.mock('../api/discordSyncApi', () => ({
   discordSyncApi: {
     getDrafts: (...args: unknown[]) => mockGetDrafts(...args),
+    listDraftDuplicateCounts: () => Promise.resolve([]),
+    listDuplicateCandidates: () => Promise.resolve([]),
+    resolveDuplicateCandidate: () => Promise.resolve(),
     syncReady: (...args: unknown[]) => mockSyncReady(...args),
     updateDraft: (...args: unknown[]) => mockUpdateDraft(...args),
     syncDraft: (...args: unknown[]) => mockSyncDraft(...args),
@@ -45,9 +48,10 @@ vi.mock('../api/discordSyncApi', () => ({
 }));
 
 vi.mock('./DiscordDraftPreview', () => ({
-  DiscordDraftPreview: ({ draft, onClose, onUpdate }: { draft: DiscordDraft; onClose: () => void; onUpdate: (d: DiscordDraft) => void }) => (
+  DiscordDraftPreview: ({ draft, onClose, onUpdate, initialTab }: { draft: DiscordDraft; onClose: () => void; onUpdate: (d: DiscordDraft) => void; initialTab?: string }) => (
     <div data-testid="draft-preview">
       <span data-testid="preview-draft-id">{draft.id}</span>
+      <span data-testid="preview-initial-tab">{initialTab ?? 'none'}</span>
       <button data-testid="btn-preview-close" onClick={onClose}>Fechar preview</button>
       <button data-testid="btn-preview-update" onClick={() => onUpdate(draft)}>Atualizar</button>
     </div>
@@ -128,7 +132,7 @@ describe('DiscordDraftReviewTable', () => {
     expect(await screen.findByText('possível duplicata (1)')).toBeInTheDocument();
   });
 
-  it('navega pro painel de duplicatas ao clicar no badge (achado Codex PR #171: badge usava API de mesa ativa, mas abria preview com API de duplicata de draft — dado errado/inexistente)', async () => {
+  it('abre o preview do rascunho direto na aba Duplicatas ao clicar no badge (par rascunho x rascunho não existe no painel de mesas)', async () => {
     mockListTableDuplicates.mockResolvedValue([{
       id: 'dup-1', score: 0.9, signals_json: {}, status: 'candidate',
       table_id: 'table-1', table_slug: 'mesa-publicada', table_title: 'Mesa publicada',
@@ -137,7 +141,23 @@ describe('DiscordDraftReviewTable', () => {
     render(<DiscordDraftReviewTable />);
     const badge = await screen.findByText('possível duplicata (1)');
     fireEvent.click(badge);
-    expect(mockNavigate).toHaveBeenCalledWith('/gestao/mesas/duplicatas');
+    expect(screen.getByTestId('preview-draft-id')).toHaveTextContent('draft-1');
+    expect(screen.getByTestId('preview-initial-tab')).toHaveTextContent('duplicates');
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('fechar o preview zera a aba pedida: a próxima abertura volta ao editor', async () => {
+    mockListTableDuplicates.mockResolvedValue([{
+      id: 'dup-1', score: 0.9, signals_json: {}, status: 'candidate',
+      table_id: 'table-1', table_slug: 'mesa-publicada', table_title: 'Mesa publicada',
+      candidate_draft_id: 'draft-1',
+    }]);
+    render(<DiscordDraftReviewTable />);
+    fireEvent.click(await screen.findByText('possível duplicata (1)'));
+    fireEvent.click(screen.getByTestId('btn-preview-close'));
+    expect(screen.queryByTestId('draft-preview')).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Revisar' })[0]!);
+    expect(screen.getByTestId('preview-initial-tab')).toHaveTextContent('none');
   });
 
   it('mostra status dos drafts', async () => {

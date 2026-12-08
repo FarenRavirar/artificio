@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import type { Kysely, Transaction } from 'kysely';
+import { sql, type Kysely, type Transaction } from 'kysely';
 import { db } from '../../db/index.js';
 import type { Database, DiscordDuplicateCandidateStatus } from '../../db/types.js';
 import { requireAdmin } from '../../middleware/auth.js';
@@ -78,6 +78,36 @@ function selectDuplicateCandidateView(conn: Kysely<Database> | Transaction<Datab
     ]);
 }
 
+// ─── GET /drafts/duplicate-counts ──────────────────────────────────────────────
+// Badge da lista de rascunhos: pares pendentes por rascunho, contados pelo mesmo parse_case
+// mais recente que GET /drafts/:id/duplicates usa (senão o badge diverge da aba). COUNT
+// DISTINCT do outro rascunho: o mesmo par ligado por dois parse_cases conta uma vez.
+// Registrada no router de /drafts ANTES do draftsRouter (GET /:id), que engoliria o path.
+router.get('/duplicate-counts', requireAdmin, async (_req: Request, res: Response) => {
+  try {
+    const rows = await db
+      .selectFrom('discord_duplicate_candidates as dc')
+      .innerJoin('discord_parse_cases as parse_case', 'parse_case.id', 'dc.parse_case_id')
+      .innerJoin('discord_parse_cases as candidate_case', 'candidate_case.id', 'dc.candidate_case_id')
+      .select(['parse_case.draft_id'])
+      .select(sql<string>`count(distinct coalesce(candidate_case.draft_id::text, candidate_case.id::text))`.as('count'))
+      .where('dc.status', '=', 'candidate')
+      .where('parse_case.draft_id', 'is not', null)
+      .where('parse_case.id', '=', (eb) => eb
+        .selectFrom('discord_parse_cases as latest')
+        .select('latest.id')
+        .whereRef('latest.draft_id', '=', 'parse_case.draft_id')
+        .orderBy('latest.created_at', 'desc')
+        .limit(1))
+      .groupBy('parse_case.draft_id')
+      .execute();
+    return res.json({ data: rows.map((row) => ({ draft_id: row.draft_id, count: Number(row.count) })) });
+  } catch (error: unknown) {
+    console.error('[GET /admin/discord/drafts/duplicate-counts]', error);
+    return res.status(500).json({ error: 'Erro ao contar duplicatas de rascunho.' });
+  }
+});
+
 // ─── GET /drafts/:id/duplicates ────────────────────────────────────────────────
 // Candidatos de duplicata para o parse_case mais recente vinculado ao draft.
 
@@ -130,8 +160,10 @@ duplicatesRouter.patch('/:id', requireAdmin, async (req: Request, res: Response)
     if (!candidate) return res.status(404).json({ error: 'Candidato de duplicata não encontrado.' });
 
     const reviewedBy = req.user?.userId ?? null;
-    await db.transaction().execute(async (trx) => {
-      await trx
+    const outcome = await db.transaction().execute(async (trx) => {
+      // Os dois sentidos (A-B e B-A) recebem a mesma decisão; senão o scan reinsere o sentido oposto.
+      // 0 linhas = o scan apagou/reinsere candidatos a cada gatilho: o id sumiu entre leitura e update.
+      const updated = await trx
         .updateTable('discord_duplicate_candidates')
         .set({
           status: parsed.data.status,
@@ -139,9 +171,15 @@ duplicatesRouter.patch('/:id', requireAdmin, async (req: Request, res: Response)
           reviewed_at: new Date(),
           updated_at: new Date(),
         })
-        .where('id', '=', candidate.id)
-        .returningAll()
+        .where((eb) => eb.or([
+          eb('id', '=', candidate.id),
+          eb.and([
+            eb('parse_case_id', '=', candidate.candidate_case_id),
+            eb('candidate_case_id', '=', candidate.parse_case_id),
+          ]),
+        ]))
         .executeTakeFirst();
+      if (Number(updated.numUpdatedRows) === 0) return 'stale' as const;
 
       const feedback = parseFeedbackContractSchema.parse({
         parse_case_id: candidate.parse_case_id,
@@ -159,7 +197,11 @@ duplicatesRouter.patch('/:id', requireAdmin, async (req: Request, res: Response)
         .insertInto('discord_parse_feedback')
         .values(feedback)
         .execute();
+      return 'ok' as const;
     });
+    if (outcome === 'stale') {
+      return res.status(409).json({ error: 'Candidato mudou (scan de duplicatas rodou). Recarregue a lista.' });
+    }
 
     const updated = await selectDuplicateCandidateView()
       .where('dc.id', '=', candidate.id)

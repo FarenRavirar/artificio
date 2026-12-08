@@ -5,6 +5,10 @@ import toast from 'react-hot-toast';
 import { DuplicatesTab } from './DuplicatesTab';
 import type { DuplicateCandidate } from '../types';
 
+vi.mock('../../admin/api/tableDuplicatesApi', () => ({
+  listTableDuplicateCandidates: vi.fn().mockResolvedValue([]),
+}));
+
 vi.mock('react-hot-toast', () => ({
   default: { success: vi.fn(), error: vi.fn() },
 }));

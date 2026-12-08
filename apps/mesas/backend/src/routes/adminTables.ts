@@ -10,6 +10,9 @@ import type { TableStatus, TablesTable } from '../db/types.js';
 import type { Updateable } from 'kysely';
 import { z } from 'zod';
 import { scanTableDuplicateCandidates } from '../services/tableDuplicateDetection.js';
+import { syncDiscordDraftToTable, DiscordDraftSyncValidationError } from '../discord/syncDiscordDraftToTable.js';
+import { syncImportDraftToTable, DraftSyncValidationError } from '../inbox/syncImportDraftToTable.js';
+import { DraftStateError } from '../discord/syncHelpers.js';
 
 const router = Router();
 
@@ -132,10 +135,9 @@ router.post('/tables/batch', authMiddleware, async (req: Request, res: Response)
   }
 });
 
-// Spec 077: scanner sob demanda. Nunca decide, mescla ou apaga mesa sozinho.
-// Compara só mesas status='active' e archived_at IS NULL (ver
-// scanTableDuplicateCandidates) — rascunho, arquivada ou pausada nunca entra
-// no par comparado, só draft×mesa-ativa e mesa-ativa×mesa-ativa.
+// Spec 077: scanner. Nunca decide, mescla ou apaga mesa sozinho (PATCH só muda o status
+// do candidato). Compara mesas status='active', visíveis ou arquivadas (arquivada entra
+// como alvo; par arquivada×arquivada não entra) e rascunho×mesa. Ver scanTableDuplicateCandidates.
 router.post('/tables/duplicates/scan', authMiddleware, async (req: Request, res: Response) => {
   if (!requireAdminRole(req, res)) return;
   try {
@@ -159,8 +161,8 @@ router.get('/tables/duplicates', authMiddleware, async (req: Request, res: Respo
       .select([
         'candidate.id', 'candidate.score', 'candidate.signals_json', 'candidate.status',
         'candidate.reviewed_by', 'candidate.reviewed_at', 'candidate.created_at',
-        'active_table.id as table_id', 'active_table.slug as table_slug', 'active_table.title as table_title',
-        'other_table.id as candidate_table_id', 'other_table.slug as candidate_table_slug', 'other_table.title as candidate_table_title',
+        'active_table.id as table_id', 'active_table.slug as table_slug', 'active_table.title as table_title', 'active_table.archived_at as table_archived_at',
+        'other_table.id as candidate_table_id', 'other_table.slug as candidate_table_slug', 'other_table.title as candidate_table_title', 'other_table.archived_at as candidate_table_archived_at',
         'parse_case.id as candidate_parse_case_id', 'draft.id as candidate_draft_id',
         'draft.normalized_payload as candidate_draft_payload', 'draft.parsed_payload as candidate_draft_parsed_payload',
       ])
@@ -191,6 +193,38 @@ router.patch('/table-duplicate-candidates/:id', authMiddleware, async (req: Requ
       .where('id', '=', req.params.id)
       .executeTakeFirst();
     if (!existing) return res.status(404).json({ error: 'Candidato de duplicata não encontrado.' });
+
+    // Reimportação de mensagem já arquivada (kind marcado pelo sync): a decisão tem efeito real.
+    // "Confirmar duplicata" descarta o rascunho; "Atualizar existente" aplica o conteúdo na mesa
+    // arquivada (sem desarquivar); "Não é duplicata" só registra. Demais candidatos: só status.
+    const signals = existing.signals_json as Record<string, unknown> | null;
+    const reimportParseCaseId = existing.candidate_parse_case_id;
+    if (existing.status === 'candidate' && signals?.kind === 'reimport_archived' && reimportParseCaseId) {
+      const target = await db
+        .selectFrom('discord_parse_cases as pc')
+        .innerJoin('discord_import_table_drafts as draft', 'draft.id', 'pc.draft_id')
+        .select(['draft.id as draft_id', 'draft.discord_message_id'])
+        .where('pc.id', '=', reimportParseCaseId)
+        .executeTakeFirst();
+      if (!target) return res.status(422).json({ error: 'Rascunho desta decisão não existe mais.' });
+      try {
+        if (parsed.data.status === 'confirmed_duplicate') {
+          await db.updateTable('discord_import_table_drafts')
+            .set({ status: 'rejected', updated_at: new Date() })
+            .where('id', '=', target.draft_id)
+            .where('status', 'not in', ['synced', 'rejected'])
+            .execute();
+        } else if (parsed.data.status === 'update_existing') {
+          if (target.discord_message_id) await syncDiscordDraftToTable(target.draft_id, { acceptArchivedUpdate: true });
+          else await syncImportDraftToTable(target.draft_id, undefined, { acceptArchivedUpdate: true });
+        }
+      } catch (error: unknown) {
+        if (error instanceof DraftStateError || error instanceof DiscordDraftSyncValidationError || error instanceof DraftSyncValidationError) {
+          return res.status(422).json({ error: error.message });
+        }
+        throw error;
+      }
+    }
 
     const updated = await db.transaction().execute(async (trx) => {
       // Achado bot review PR #159: filtrar por status='candidate' na própria

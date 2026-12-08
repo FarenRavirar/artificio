@@ -1,5 +1,6 @@
-import { sql } from 'kysely';
+import { sql, type Kysely, type Transaction } from 'kysely';
 import { db } from '../db/index.js';
+import type { Database } from '../db/types.js';
 import { normalizeDraftPayload } from '../discord/syncHelpers.js';
 
 export type DuplicateSignals = {
@@ -7,6 +8,7 @@ export type DuplicateSignals = {
   description_similarity: number;
   same_source_url: boolean;
   same_system: boolean;
+  same_title_and_gm: boolean;
 };
 
 export type DuplicateComparable = {
@@ -15,6 +17,8 @@ export type DuplicateComparable = {
   description: string;
   systemId: string | null;
   sourceUrl: string | null;
+  // Chaves de GM (id:<uuid> ou name:<nome normalizado>). Compara por qualquer chave em comum.
+  gmKeys?: string[];
 };
 
 export type ScoredDuplicatePair = {
@@ -49,11 +53,42 @@ export function textSimilarity(left: string, right: string): number {
   return (2 * shared) / (a.size + b.size);
 }
 
+// Artigo inicial em português ("A Maldição" == "Maldição"). Só a/o/as/os, sem número:
+// "Mesa 1" e "Mesa 2" continuam diferentes e nunca entram pela regra de título+GM.
+export function titleKey(title: string): string {
+  return normalizeText(title).replace(/^(a|o|as|os) /, '');
+}
+
+export function gmNameKey(name: string | null | undefined): string | null {
+  const key = normalizeText(name ?? '');
+  return key ? `name:${key}` : null;
+}
+
+// Títulos iguais exceto pelo número (e o número difere) = série. Aplica-se ao score base.
+export function isNumberedSeries(leftTitle: string, rightTitle: string): boolean {
+  const isNumber = (token: string) => /^\d+$/.test(token);
+  const a = normalizeText(leftTitle).split(' ');
+  const b = normalizeText(rightTitle).split(' ');
+  const numbersA = a.filter(isNumber).join(' ');
+  const numbersB = b.filter(isNumber).join(' ');
+  if (!numbersA && !numbersB) return false;
+  if (numbersA === numbersB) return false;
+  return a.filter((t) => !isNumber(t)).join(' ') === b.filter((t) => !isNumber(t)).join(' ');
+}
+
+function sameTitleAndGm(left: DuplicateComparable, right: DuplicateComparable): boolean {
+  const key = titleKey(left.title);
+  if (key.length < 3 || key !== titleKey(right.title)) return false;
+  const rightGm = new Set(right.gmKeys ?? []);
+  return (left.gmKeys ?? []).some((gm) => rightGm.has(gm));
+}
+
 export function scoreTableDuplicate(left: DuplicateComparable, right: DuplicateComparable): ScoredDuplicatePair {
   const titleSimilarity = textSimilarity(left.title, right.title);
   const descriptionSimilarity = textSimilarity(left.description, right.description);
   const sameSourceUrl = Boolean(left.sourceUrl && right.sourceUrl && left.sourceUrl === right.sourceUrl);
   const sameSystem = Boolean(left.systemId && right.systemId && left.systemId === right.systemId);
+  const sameTitleGm = sameTitleAndGm(left, right);
 
   let score = titleSimilarity * 0.52 + descriptionSimilarity * 0.36;
   // Achado bot review PR #159: mesma source_url é sinal quase-definitivo
@@ -61,7 +96,12 @@ export function scoreTableDuplicate(left: DuplicateComparable, right: DuplicateC
   // pra cruzar o limiar de 0.75 usado no scanner quando título/descrição
   // divergem. +0.75 fixo garante que URL idêntica sozinha já qualifica.
   if (sameSourceUrl) score = Math.max(score + 0.30, 0.75);
+  // Mesmo título (após artigo) e mesmo GM qualificam mesmo com descrição vazia ou
+  // reescrita: repost do mesmo anúncio. Piso, sem mexer nos pesos.
+  if (sameTitleGm) score = Math.max(score, 0.75);
   if (sameSystem) score += 0.08;
+  // Série numerada (Mesa 1 / Mesa 2) é sessão distinta, não duplicata: nenhum sinal a leva ao limiar.
+  if (isNumberedSeries(left.title, right.title)) score = Math.min(score, 0.74);
 
   return {
     score: Math.min(1, Math.max(0, score)),
@@ -70,6 +110,7 @@ export function scoreTableDuplicate(left: DuplicateComparable, right: DuplicateC
       description_similarity: descriptionSimilarity,
       same_source_url: sameSourceUrl,
       same_system: sameSystem,
+      same_title_and_gm: sameTitleGm,
     },
   };
 }
@@ -85,7 +126,27 @@ type ActiveTableRow = {
   description: string | null;
   system_id: string | null;
   source_url: string | null;
+  gm_id: string | null;
+  actual_gm_name: string | null;
+  master_display_name: string | null;
+  archived: boolean;
 };
+
+function tableGmKeys(table: Pick<ActiveTableRow, 'gm_id' | 'actual_gm_name' | 'master_display_name'>): string[] {
+  return [table.gm_id ? `id:${table.gm_id}` : null, gmNameKey(table.actual_gm_name), gmNameKey(table.master_display_name)]
+    .filter((key): key is string => key !== null);
+}
+
+function toComparable(table: ActiveTableRow): DuplicateComparable {
+  return {
+    id: table.id,
+    title: table.title,
+    description: table.description ?? '',
+    systemId: table.system_id,
+    sourceUrl: table.source_url,
+    gmKeys: tableGmKeys(table),
+  };
+}
 
 // Achado bot review PR #159: pré-seleção via pg_trgm (extension já habilitada,
 // migration_17_setting_and_styles.sql) evita trazer todas as mesas ativas pro
@@ -93,28 +154,41 @@ type ActiveTableRow = {
 // (título/descrição com trigram similarity, ou mesma source_url) antes de
 // scoreTableDuplicate rodar. Score final/sinais continuam calculados no Node,
 // preservando o limiar de 0.75 e a ordenação canônica de id já existentes.
-async function preselectActiveTablePairs(): Promise<Array<{ left: ActiveTableRow; right: ActiveTableRow }>> {
+async function preselectActiveTablePairs(trx: Transaction<Database>): Promise<Array<{ left: ActiveTableRow; right: ActiveTableRow }>> {
   const rows = await sql<{
     left_id: string; left_title: string; left_description: string | null; left_system_id: string | null; left_source_url: string | null;
+    left_gm_id: string | null; left_actual_gm_name: string | null; left_master_display_name: string | null; left_archived: boolean;
     right_id: string; right_title: string; right_description: string | null; right_system_id: string | null; right_source_url: string | null;
+    right_gm_id: string | null; right_actual_gm_name: string | null; right_master_display_name: string | null; right_archived: boolean;
   }>`
     SELECT
       a.id AS left_id, a.title AS left_title, a.description AS left_description, a.system_id AS left_system_id, a.source_url AS left_source_url,
-      b.id AS right_id, b.title AS right_title, b.description AS right_description, b.system_id AS right_system_id, b.source_url AS right_source_url
+      a.gm_id AS left_gm_id, a.actual_gm_name AS left_actual_gm_name, a.master_display_name AS left_master_display_name, a.archived_at IS NOT NULL AS left_archived,
+      b.id AS right_id, b.title AS right_title, b.description AS right_description, b.system_id AS right_system_id, b.source_url AS right_source_url,
+      b.gm_id AS right_gm_id, b.actual_gm_name AS right_actual_gm_name, b.master_display_name AS right_master_display_name, b.archived_at IS NOT NULL AS right_archived
     FROM tables a
     JOIN tables b ON a.id < b.id
-    WHERE a.status = 'active' AND a.archived_at IS NULL
-      AND b.status = 'active' AND b.archived_at IS NULL
+    WHERE a.status = 'active' AND b.status = 'active'
+      -- Arquivada entra como alvo (repost de mesa auto-arquivada); par arquivada x arquivada nunca.
+      AND NOT (a.archived_at IS NOT NULL AND b.archived_at IS NOT NULL)
+      -- Sem similaridade de descrição: com título < 0.3, score base máx. = 0.52*0.3 + 0.36 + 0.08 < 0.75.
+      -- Ressalva: piso sameTitleGm (título igual após normalização) com similaridade < 0.3 não entra aqui.
+      -- Medido em prod: filtro por descrição levava ~6,8 s; sem ele ~0,15 s, mesmo conjunto de candidatos.
       AND (
         similarity(lower(a.title), lower(b.title)) >= 0.3
-        OR similarity(lower(coalesce(a.description, '')), lower(coalesce(b.description, ''))) >= 0.3
         OR (a.source_url IS NOT NULL AND a.source_url <> '' AND a.source_url = b.source_url)
       )
-  `.execute(db);
+  `.execute(trx);
 
   return rows.rows.map((row) => ({
-    left: { id: row.left_id, title: row.left_title, description: row.left_description, system_id: row.left_system_id, source_url: row.left_source_url },
-    right: { id: row.right_id, title: row.right_title, description: row.right_description, system_id: row.right_system_id, source_url: row.right_source_url },
+    left: {
+      id: row.left_id, title: row.left_title, description: row.left_description, system_id: row.left_system_id, source_url: row.left_source_url,
+      gm_id: row.left_gm_id, actual_gm_name: row.left_actual_gm_name, master_display_name: row.left_master_display_name, archived: row.left_archived,
+    },
+    right: {
+      id: row.right_id, title: row.right_title, description: row.right_description, system_id: row.right_system_id, source_url: row.right_source_url,
+      gm_id: row.right_gm_id, actual_gm_name: row.right_actual_gm_name, master_display_name: row.right_master_display_name, archived: row.right_archived,
+    },
   }));
 }
 
@@ -134,16 +208,14 @@ type DraftCandidateInsert = {
 
 // SonarCloud PR #159: builders isolam cada fluxo de comparação. Scanner fica
 // responsável só por orquestração/persistência, mantendo threshold e sinais.
-function buildTableCandidates(
+export function buildTableCandidates(
   pairs: Array<{ left: ActiveTableRow; right: ActiveTableRow }>,
 ): TableCandidateInsert[] {
   const candidates: TableCandidateInsert[] = [];
 
   for (const { left, right } of pairs) {
-    const scored = scoreTableDuplicate(
-      { id: left.id, title: left.title, description: left.description ?? '', systemId: left.system_id, sourceUrl: left.source_url },
-      { id: right.id, title: right.title, description: right.description ?? '', systemId: right.system_id, sourceUrl: right.source_url },
-    );
+    if (left.archived && right.archived) continue;
+    const scored = scoreTableDuplicate(toComparable(left), toComparable(right));
     if (scored.score >= 0.75) {
       const [tableId, candidateTableId] = left.id < right.id ? [left.id, right.id] : [right.id, left.id];
       candidates.push({ table_id: tableId, candidate_table_id: candidateTableId, score: scored.score, signals_json: scored.signals });
@@ -153,40 +225,48 @@ function buildTableCandidates(
   return candidates;
 }
 
-function buildDraftCandidates(
-  draftRows: Array<{
-    parse_case_id: string;
-    draft_id: string | null;
-    normalized_payload: unknown;
-    parsed_payload: unknown;
-  }>,
+// Rascunho x rascunho vai para discord_duplicate_candidates (buildDraftPairCandidates), não para
+// table_duplicate_candidates, que só tem slot para mesa ou parse_case de rascunho.
+type DraftRow = {
+  parse_case_id: string;
+  draft_id: string | null;
+  normalized_payload: unknown;
+  parsed_payload: unknown;
+};
+
+// Comparável de um rascunho; null se não tiver título (nada a comparar).
+function draftComparable(draftRow: DraftRow): DuplicateComparable | null {
+  const payload = normalizeDraftPayload(draftRow.normalized_payload ?? draftRow.parsed_payload);
+  const tablePayload = payload.table;
+  if (!tablePayload || typeof tablePayload !== 'object' || Array.isArray(tablePayload)) return null;
+  const draftTable = tablePayload as Record<string, unknown>;
+  const title = readString(draftTable, 'title');
+  if (!title) return null;
+  // Mesma fonte de nome de GM que o sync usa (syncHelpers getGmName: raw_gm_name ?? author_name).
+  const rawSource = (payload as Record<string, unknown>).source;
+  const authorName = rawSource && typeof rawSource === 'object' ? readString(rawSource as Record<string, unknown>, 'author_name') : null;
+  return {
+    id: draftRow.draft_id ?? draftRow.parse_case_id,
+    title,
+    description: readString(draftTable, 'description') ?? '',
+    systemId: readString(draftTable, 'system_id'),
+    sourceUrl: readString(draftTable, 'contact_url') ?? readString(draftTable, 'source_url'),
+    gmKeys: [gmNameKey(readString(draftTable, 'raw_gm_name')), gmNameKey(authorName)].filter((key): key is string => key !== null),
+  };
+}
+
+export function buildDraftCandidates(
+  draftRows: DraftRow[],
   activeTables: ActiveTableRow[],
 ): DraftCandidateInsert[] {
   const candidates: DraftCandidateInsert[] = [];
 
   for (const draftRow of draftRows) {
-    const payload = normalizeDraftPayload(draftRow.normalized_payload ?? draftRow.parsed_payload);
-    const tablePayload = payload.table;
-    if (!tablePayload || typeof tablePayload !== 'object' || Array.isArray(tablePayload)) continue;
-    const draftTable = tablePayload as Record<string, unknown>;
-    const title = readString(draftTable, 'title');
-    if (!title) continue;
-    const draftComparable: DuplicateComparable = {
-      id: draftRow.draft_id ?? draftRow.parse_case_id,
-      title,
-      description: readString(draftTable, 'description') ?? '',
-      systemId: readString(draftTable, 'system_id'),
-      sourceUrl: readString(draftTable, 'contact_url') ?? readString(draftTable, 'source_url'),
-    };
+    const comparable = draftComparable(draftRow);
+    if (!comparable) continue;
 
     for (const table of activeTables) {
-      const scored = scoreTableDuplicate(draftComparable, {
-        id: table.id,
-        title: table.title,
-        description: table.description ?? '',
-        systemId: table.system_id,
-        sourceUrl: table.source_url,
-      });
+      const scored = scoreTableDuplicate(comparable, toComparable(table));
       if (scored.score >= 0.75) {
         candidates.push({
           table_id: table.id,
@@ -201,34 +281,131 @@ function buildDraftCandidates(
   return candidates;
 }
 
+// Rascunho x rascunho (pendentes) vai para discord_duplicate_candidates, que aceita par de
+// parse_case sem migration. Gravado nos dois sentidos para o painel de cada rascunho listar o outro.
+type DraftPairInsert = {
+  parse_case_id: string;
+  candidate_case_id: string;
+  score: number;
+  signals_json: DuplicateSignals & { source: 'draft_scan' };
+};
+
+// Par de rascunhos sem ordem: a decisão do admin vale nos dois sentidos e sobrevive a parse_case novo.
+export function draftPairKey(draftIdA: string, draftIdB: string): string {
+  return draftIdA < draftIdB ? `${draftIdA}|${draftIdB}` : `${draftIdB}|${draftIdA}`;
+}
+
+// Pares de rascunho com decisão humana (status <> 'candidate'), em qualquer sentido e de qualquer
+// parse_case do mesmo rascunho. Chave por draft: sobrevive a reparse, que cria parse_case novo.
+export async function loadDecidedDraftPairKeys(conn: Kysely<Database> | Transaction<Database> = db): Promise<Set<string>> {
+  const rows = await conn
+    .selectFrom('discord_duplicate_candidates as dc')
+    .innerJoin('discord_parse_cases as pa', 'pa.id', 'dc.parse_case_id')
+    .innerJoin('discord_parse_cases as pb', 'pb.id', 'dc.candidate_case_id')
+    .select(['pa.draft_id as a', 'pb.draft_id as b'])
+    .where('dc.status', '!=', 'candidate')
+    .execute();
+  return new Set(rows.flatMap((row) => (row.a && row.b ? [draftPairKey(row.a, row.b)] : [])));
+}
+
+// decidedKeys: pares de rascunho que o admin já decidiu (draftPairKey). Não voltam como candidato.
+export function buildDraftPairCandidates(draftRows: DraftRow[], decidedKeys: ReadonlySet<string> = new Set()): DraftPairInsert[] {
+  const comparables = draftRows
+    .map((row) => ({ caseId: row.parse_case_id, draftId: row.draft_id, comparable: draftComparable(row) }))
+    .filter((item): item is { caseId: string; draftId: string | null; comparable: DuplicateComparable } => item.comparable !== null);
+  const out: DraftPairInsert[] = [];
+  for (let i = 0; i < comparables.length; i++) {
+    for (let j = i + 1; j < comparables.length; j++) {
+      const a = comparables[i]!;
+      const b = comparables[j]!;
+      if (a.draftId && b.draftId && decidedKeys.has(draftPairKey(a.draftId, b.draftId))) continue;
+      const scored = scoreTableDuplicate(a.comparable, b.comparable);
+      if (scored.score < 0.75) continue;
+      const signals = { ...scored.signals, source: 'draft_scan' as const };
+      out.push({ parse_case_id: a.caseId, candidate_case_id: b.caseId, score: scored.score, signals_json: signals });
+      out.push({ parse_case_id: b.caseId, candidate_case_id: a.caseId, score: scored.score, signals_json: signals });
+    }
+  }
+  return out;
+}
+
+// Uma única execução por vez: o advisory lock serializa scans concorrentes (import, sync, botão).
+// Leituras acontecem dentro da transação, depois do lock, então o último scan sempre vê o estado
+// atual e um scan antigo que termina depois não reinsere um conjunto velho.
+export const TABLE_DUPLICATE_SCAN_LOCK_KEY = 'table_duplicate_scan';
+
 export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: number; draftPairs: number }> {
-  const pairs = await preselectActiveTablePairs();
-  const tableCandidates = buildTableCandidates(pairs);
+  return db.transaction().execute(async (trx) => {
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended(${TABLE_DUPLICATE_SCAN_LOCK_KEY}, 0))`.execute(trx);
 
-  const activeTables = await db
-    .selectFrom('tables')
-    .select(['id', 'title', 'description', 'system_id', 'source_url'])
-    .where('status', '=', 'active')
-    .where('archived_at', 'is', null)
-    .execute();
+    const pairs = await preselectActiveTablePairs(trx);
+    const tableCandidates = buildTableCandidates(pairs);
 
-  const draftRows = await db
-    .selectFrom('discord_parse_cases as parse_case')
-    .innerJoin('discord_import_table_drafts as draft', 'draft.id', 'parse_case.draft_id')
-    .select(['parse_case.id as parse_case_id', 'parse_case.draft_id', 'draft.normalized_payload', 'draft.parsed_payload'])
-    .where('draft.status', 'in', ['draft', 'ready', 'needs_review'])
-    .distinctOn('parse_case.draft_id')
-    .orderBy('parse_case.draft_id')
-    .orderBy('parse_case.created_at', 'desc')
-    .execute();
+    // Arquivadas entram como alvo contra rascunho (reimportação de mesa já auto-arquivada).
+    const activeTableRows = await trx
+      .selectFrom('tables')
+      .select(['id', 'title', 'description', 'system_id', 'source_url', 'gm_id', 'actual_gm_name', 'master_display_name', 'archived_at'])
+      .where('status', '=', 'active')
+      .execute();
+    const activeTables: ActiveTableRow[] = activeTableRows.map((row) => ({ ...row, archived: row.archived_at !== null }));
 
-  const draftCandidates = buildDraftCandidates(draftRows, activeTables);
+    const draftRows = await trx
+      .selectFrom('discord_parse_cases as parse_case')
+      .innerJoin('discord_import_table_drafts as draft', 'draft.id', 'parse_case.draft_id')
+      .select(['parse_case.id as parse_case_id', 'parse_case.draft_id', 'draft.normalized_payload', 'draft.parsed_payload'])
+      .where('draft.status', 'in', ['draft', 'ready', 'needs_review'])
+      .distinctOn('parse_case.draft_id')
+      .orderBy('parse_case.draft_id')
+      .orderBy('parse_case.created_at', 'desc')
+      .execute();
 
-  await db.transaction().execute(async (trx) => {
-    await trx.deleteFrom('table_duplicate_candidates').where('status', '=', 'candidate').execute();
-    if (tableCandidates.length > 0) await trx.insertInto('table_duplicate_candidates').values(tableCandidates).onConflict((oc) => oc.doNothing()).execute();
-    if (draftCandidates.length > 0) await trx.insertInto('table_duplicate_candidates').values(draftCandidates).onConflict((oc) => oc.doNothing()).execute();
+    const decidedKeys = await loadDecidedDraftPairKeys(trx);
+
+    const draftCandidates = buildDraftCandidates(draftRows, activeTables);
+    const draftPairs = buildDraftPairCandidates(draftRows, decidedKeys);
+
+    // Id preservado: o upsert só atualiza linha status='candidate' (decisão nunca é tocada) e o DELETE
+    // remove só o que saiu do conjunto. Assim um PATCH do admin não cai em 409 por troca de id a cada scan.
+    const keptTableIds: string[] = [];
+    if (tableCandidates.length > 0) {
+      const rows = await trx.insertInto('table_duplicate_candidates').values(tableCandidates)
+        .onConflict((oc) => oc.columns(['table_id', 'candidate_table_id']).where('candidate_table_id', 'is not', null)
+          .doUpdateSet((eb) => ({ score: eb.ref('excluded.score'), signals_json: eb.ref('excluded.signals_json'), updated_at: new Date() }))
+          .where('table_duplicate_candidates.status', '=', 'candidate'))
+        .returning('id').execute();
+      keptTableIds.push(...rows.map((row) => row.id));
+    }
+    if (draftCandidates.length > 0) {
+      const rows = await trx.insertInto('table_duplicate_candidates').values(draftCandidates)
+        .onConflict((oc) => oc.columns(['table_id', 'candidate_parse_case_id']).where('candidate_parse_case_id', 'is not', null)
+          .doUpdateSet((eb) => ({ score: eb.ref('excluded.score'), signals_json: eb.ref('excluded.signals_json'), updated_at: new Date() }))
+          // Linha de reimportação de mesa arquivada (kind) tem dono próprio: o scan não a reescreve nem apaga.
+          .where(sql<boolean>`table_duplicate_candidates.status = 'candidate' and coalesce(table_duplicate_candidates.signals_json->>'kind', '') <> 'reimport_archived'`))
+        .returning('id').execute();
+      keptTableIds.push(...rows.map((row) => row.id));
+    }
+    let staleTableRows = trx.deleteFrom('table_duplicate_candidates')
+      .where('status', '=', 'candidate')
+      .where(sql<boolean>`coalesce(signals_json->>'kind', '') <> 'reimport_archived'`);
+    if (keptTableIds.length > 0) staleTableRows = staleTableRows.where('id', 'not in', keptTableIds);
+    await staleTableRows.execute();
+
+    // Só mexe no que este scan gerou (source=draft_scan); pares do parser por hash exato ficam intactos.
+    const keptPairIds: string[] = [];
+    if (draftPairs.length > 0) {
+      const rows = await trx.insertInto('discord_duplicate_candidates').values(draftPairs)
+        .onConflict((oc) => oc.columns(['parse_case_id', 'candidate_case_id'])
+          .doUpdateSet((eb) => ({ score: eb.ref('excluded.score'), signals_json: eb.ref('excluded.signals_json'), updated_at: new Date() }))
+          .where(sql<boolean>`discord_duplicate_candidates.status = 'candidate' and discord_duplicate_candidates.signals_json->>'source' = 'draft_scan'`))
+        .returning('id').execute();
+      keptPairIds.push(...rows.map((row) => row.id));
+    }
+    let stalePairRows = trx.deleteFrom('discord_duplicate_candidates')
+      .where('status', '=', 'candidate')
+      .where(sql<boolean>`signals_json->>'source' = 'draft_scan'`);
+    if (keptPairIds.length > 0) stalePairRows = stalePairRows.where('id', 'not in', keptPairIds);
+    await stalePairRows.execute();
+
+    return { tablePairs: tableCandidates.length, draftPairs: draftCandidates.length };
   });
-
-  return { tablePairs: tableCandidates.length, draftPairs: draftCandidates.length };
 }

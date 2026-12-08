@@ -8,6 +8,7 @@ import { requireAdmin } from '../../middleware/auth.js';
 import { textToRawMessage } from '../../inbox/adapters/textToRawMessage.js';
 import { syncImportDraftToTable, DraftSyncValidationError } from '../../inbox/syncImportDraftToTable.js';
 import { handlePatchDraft, restoreDraft } from '../discord/utils.js';
+import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
 import { loadSystemsForParser } from '../../discord/shared.js';
 import { toNumberOrNull, listDraftsSchema } from './utils.js';
 import type { DiscordImportDraftStatus } from '../../db/types.js';
@@ -82,6 +83,7 @@ router.post('/:id/sync', requireAdmin, async (req: Request, res: Response) => {
     const adminDisplayName = req.user?.name ?? undefined;
 
     const result = await syncImportDraftToTable(draftId, adminDisplayName);
+    await triggerTableDuplicateScan('inbox-sync');
     return res.json({ data: result });
   } catch (error: unknown) {
     if (error instanceof DraftNotFoundError) {
@@ -188,6 +190,8 @@ router.patch('/:id', requireAdmin, async (req: Request, res: Response) => {
     });
 
     if (result.status === 200) {
+      // Título/GM editados mudam o par de duplicatas: o scan precisa ver o estado novo.
+      await triggerTableDuplicateScan('inbox-patch');
       const body = result.body as { data: Record<string, unknown> };
       return res.json({ data: { ...body.data, confidence: toNumberOrNull(body.data.confidence) } });
     }
@@ -275,6 +279,8 @@ router.post('/:id/reparse', requireAdmin, async (req: Request, res: Response) =>
       return res.status(404).json({ error: 'Draft não encontrado.' });
     }
 
+    // Reparse troca o payload do rascunho (título/GM), então o scan precisa ver o estado novo.
+    await triggerTableDuplicateScan('inbox-reparse');
     return res.json({ data: updated });
   } catch (error: unknown) {
     console.error('[POST /api/v1/admin/import/drafts/:id/reparse]', error);

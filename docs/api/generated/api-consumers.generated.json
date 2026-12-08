@@ -1,7 +1,7 @@
 {
   "metadata": {
-    "total": 297,
-    "uniqueEndpoints": 272,
+    "total": 298,
+    "uniqueEndpoints": 273,
     "byApp": {
       "accounts-frontend": {
         "total": 8,
@@ -38,15 +38,15 @@
         }
       },
       "mesas-frontend": {
-        "total": 179,
+        "total": 180,
         "byConfidence": {
           "medium": 75,
-          "high": 104
+          "high": 105
         },
         "byPattern": {
           "unknown": 4,
           "template-literal": 69,
-          "service-wrapper": 45,
+          "service-wrapper": 46,
           "literal": 61
         }
       },
@@ -1086,7 +1086,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.getDrafts",
-      "line": 130
+      "line": 152
     },
     {
       "app": "mesas-frontend",
@@ -1107,6 +1107,16 @@
       "pattern": "template-literal",
       "wrapper": "authPost",
       "line": 164
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/discord-sync/components/DiscordDraftReviewTable.tsx",
+      "method": "GET",
+      "endpoint": "/api/v1/admin/discord/drafts/duplicate-counts",
+      "confidence": "high",
+      "pattern": "service-wrapper",
+      "wrapper": "discordSyncApi.listDraftDuplicateCounts",
+      "line": 135
     },
     {
       "app": "mesas-frontend",
@@ -1566,7 +1576,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authPatch",
-      "line": 52
+      "line": 54
     },
     {
       "app": "mesas-frontend",
@@ -1606,7 +1616,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authGet",
-      "line": 54
+      "line": 56
     },
     {
       "app": "mesas-frontend",
@@ -1616,7 +1626,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authPut",
-      "line": 80
+      "line": 82
     },
     {
       "app": "mesas-frontend",
@@ -1656,7 +1666,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authGet",
-      "line": 38
+      "line": 40
     },
     {
       "app": "mesas-frontend",
@@ -1666,7 +1676,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authPost",
-      "line": 45
+      "line": 47
     },
     {
       "app": "mesas-frontend",

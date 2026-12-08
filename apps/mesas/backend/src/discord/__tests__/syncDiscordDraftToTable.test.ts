@@ -64,7 +64,7 @@ describe('syncDiscordDraftToTable', () => {
 
     const result = await syncDiscordDraftToTable('draft-1');
 
-    expect(syncDraftToTable).toHaveBeenCalledWith('draft-1', expect.any(Object));
+    expect(syncDraftToTable).toHaveBeenCalledWith('draft-1', expect.any(Object), undefined, {});
     expect(result).toEqual(mockResult);
   });
 });

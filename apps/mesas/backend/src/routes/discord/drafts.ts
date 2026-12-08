@@ -10,6 +10,7 @@ import { extractDraftScope, recordParseFeedback } from '../../discord/parseLearn
 import { stripSeparatorLines } from '../../discord/parseDiscordAnnouncement.js';
 import { destroyAssetResult } from '@artificio/media';
 import { parseDiscordMessage, ensureSystemSuggestionForDraft, handlePatchDraft, restoreDraft } from './utils.js';
+import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
 
 const router = Router();
 
@@ -344,6 +345,8 @@ router.patch('/:id', requireAdmin, async (req: Request, res: Response) => {
         };
       },
     });
+    // Título/GM editados mudam o par de duplicatas: o scan precisa ver o estado novo.
+    if (result.status === 200) await triggerTableDuplicateScan('patch-draft');
     return res.status(result.status).json(result.body);
   } catch (error: unknown) {
     console.error('[PATCH /admin/discord/drafts/:id]', error);

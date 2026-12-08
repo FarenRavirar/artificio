@@ -37,6 +37,8 @@ interface Props {
   readonly onBeforeSync?: (draft: DiscordDraft) => Promise<{ tableId: string; created: boolean } | null>;
   /** Nome do admin logado; só em rascunho do inbox, onde ele vira o mestre no sync. */
   readonly adminName?: string;
+  /** Aba aberta no mount (badge de duplicata abre direto em 'duplicates'). */
+  readonly initialTab?: 'duplicates';
 }
 
 // Mesa vinculada ao draft: detalhe, publicação e elegibilidade do "Copiar anúncio".
@@ -274,9 +276,13 @@ function DraftActions({ draft, h, linked, onBeforeSync, onRefreshImage, refreshi
   );
 }
 
-export function DiscordDraftPreview({ draft, onUpdate, onClose, api, onBeforeSync, adminName }: Props) {
+export function DiscordDraftPreview({ draft, onUpdate, onClose, api, onBeforeSync, adminName, initialTab }: Props) {
   const { confirm } = useConfirm();
   const h = useDraftForm(draft, api, onUpdate, adminName);
+  const setActiveTab = h.setActiveTab;
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab, setActiveTab]);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const [refreshingImage, setRefreshingImage] = useState(false);

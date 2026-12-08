@@ -7,6 +7,7 @@ import { loadCommunicationPlatformsForParser, loadScenariosForParser, loadSystem
 import { requireAdmin } from '../../middleware/auth.js';
 import type { DiscordImportMessage } from '../../db/types.js';
 import { ensureSystemSuggestionForDraft, normalizeSourceChannelType, sendDiscordFetchError, parseDiscordMessage, reconcileTerminalDraft } from './utils.js';
+import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
 
 const router = Router();
 
@@ -191,6 +192,7 @@ router.post('/fetch', requireAdmin, async (req: Request, res: Response) => {
       .execute();
 
     const parse = await parsePendingMessagesForSource(source_id, since, until, req.user?.userId);
+    await triggerTableDuplicateScan('fetch');
     return res.json({ data: { ...result, parse } });
   } catch (error: unknown) {
     return sendDiscordFetchError(res, error);

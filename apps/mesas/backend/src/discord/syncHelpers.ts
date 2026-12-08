@@ -27,6 +27,19 @@ export class DraftStateError extends Error {
   }
 }
 
+// Mensagem de origem já virou mesa arquivada: nada é sobrescrito nem desarquivado antes da decisão do admin.
+export class ArchivedTableDecisionError extends DraftStateError {
+  constructor(public readonly tableId: string, tableTitle: string) {
+    super(`A mensagem desta mesa já virou a mesa arquivada "${tableTitle}". Nada foi alterado. Decida em Duplicatas: "Confirmar duplicata" descarta o rascunho; "Atualizar existente" aplica o conteúdo na mesa arquivada (ela continua arquivada); "Não é duplicata" só registra.`);
+    this.name = 'ArchivedTableDecisionError';
+  }
+}
+
+export interface SyncDraftOptions {
+  /** Só a decisão "Atualizar existente" passa true: única forma de sincronizar sobre mesa arquivada. */
+  acceptArchivedUpdate?: boolean;
+}
+
 export const VALID_DAYS: DayOfWeek[] = ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo'];
 export const VALID_FREQ: ScheduleFrequency[] = ['semanal', 'quinzenal', 'mensal', 'avulsa'];
 export const VALID_CHANNELS: TableContactChannel[] = ['whatsapp', 'discord', 'phone', 'email', 'facebook', 'instagram', 'form'];
@@ -572,10 +585,32 @@ export interface SyncDraftCoreConfig {
   ValidationError: new (missingFields: string[]) => Error;
 }
 
+// Decisão de reimportação de mesa arquivada: linha em table_duplicate_candidates (draft x mesa arquivada),
+// com kind marcado para a decisão do admin aplicar o efeito certo. Não sobrescreve decisão já tomada.
+async function recordArchivedReimportCandidate(draftId: string, tableId: string): Promise<void> {
+  const parseCase = await db
+    .selectFrom('discord_parse_cases')
+    .select(['id'])
+    .where('draft_id', '=', draftId)
+    .orderBy('created_at', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  if (!parseCase) return;
+  const signals = { kind: 'reimport_archived', draft_id: draftId };
+  await db
+    .insertInto('table_duplicate_candidates')
+    .values({ table_id: tableId, candidate_parse_case_id: parseCase.id, score: 1, signals_json: signals })
+    .onConflict((oc) => oc.columns(['table_id', 'candidate_parse_case_id']).where('candidate_parse_case_id', 'is not', null)
+      .doUpdateSet({ signals_json: signals, updated_at: new Date() })
+      .where('table_duplicate_candidates.status', '=', 'candidate'))
+    .execute();
+}
+
 export async function syncDraftToTable(
   draftId: string,
   config: SyncDraftCoreConfig,
-  adminDisplayName?: string
+  adminDisplayName?: string,
+  options: SyncDraftOptions = {},
 ): Promise<{ tableId: string; created: boolean }> {
   const draft = await db
     .selectFrom('discord_import_table_drafts')
@@ -658,9 +693,15 @@ export async function syncDraftToTable(
 
   const existingTable = await db
     .selectFrom('tables')
-    .select(['id'])
+    .select(['id', 'title', 'archived_at'])
     .where('source_id', '=', sourceId)
     .executeTakeFirst();
+
+  // Mesa arquivada da mesma mensagem: aviso + decisão do admin, sem UPDATE silencioso.
+  if (existingTable?.archived_at && !options.acceptArchivedUpdate) {
+    await recordArchivedReimportCandidate(draftId, existingTable.id);
+    throw new ArchivedTableDecisionError(existingTable.id, existingTable.title);
+  }
 
   let tableId: string;
   let created: boolean;

@@ -1,4 +1,18 @@
-import { scoreTableDuplicate, textSimilarity } from './tableDuplicateDetection.js';
+import { buildDraftCandidates, buildDraftPairCandidates, buildTableCandidates, draftPairKey, isNumberedSeries, scoreTableDuplicate, textSimilarity, titleKey } from './tableDuplicateDetection.js';
+
+// Linhas no formato de ActiveTableRow. Títulos são de aventuras públicas; GM é fictício.
+function row(overrides: Partial<Parameters<typeof buildTableCandidates>[0][number]['left']> & { id: string; title: string }) {
+  return {
+    description: null,
+    system_id: 'system-a',
+    source_url: null,
+    gm_id: null,
+    actual_gm_name: null,
+    master_display_name: null,
+    archived: false,
+    ...overrides,
+  };
+}
 
 const base = {
   id: 'a',
@@ -37,6 +51,154 @@ describe('tableDuplicateDetection', () => {
       sourceUrl: null,
     });
     expect(result.score).toBeLessThan(0.35);
+  });
+
+  describe('título igual após artigo + mesmo GM', () => {
+    it('normaliza artigo inicial (a/o/as/os) e acento', () => {
+      expect(titleKey('A MALDIÇÃO DE STRAHD')).toBe(titleKey('Maldição de Strahd'));
+      expect(titleKey('Os Ossos da Eternidade')).toBe('ossos da eternidade');
+    });
+
+    it('qualifica com descrição vazia quando título e GM batem (repost)', () => {
+      const result = scoreTableDuplicate(
+        { ...base, title: 'Maldição de Strahd', description: '', gmKeys: ['name:mestre a'] },
+        { ...base, id: 'b', title: 'A maldição de Strahd', description: 'Campanha de terror gótico.', gmKeys: ['name:mestre a'] },
+      );
+      expect(result.signals.same_title_and_gm).toBe(true);
+      expect(result.score).toBeGreaterThanOrEqual(0.75);
+    });
+
+    it('não qualifica quando o GM diverge', () => {
+      const result = scoreTableDuplicate(
+        { ...base, title: 'Maldição de Strahd', description: '', gmKeys: ['name:mestre a'] },
+        { ...base, id: 'b', title: 'A maldição de Strahd', description: '', gmKeys: ['name:mestre b'] },
+      );
+      expect(result.signals.same_title_and_gm).toBe(false);
+      expect(result.score).toBeLessThan(0.75);
+    });
+
+    it('números de série (Mesa 1 / Mesa 2) nunca entram pela regra', () => {
+      const description = 'Sessões investigativas em Boston, década de 1920.';
+      const result = scoreTableDuplicate(
+        { ...base, title: 'Noites em Boston (Mesa 1)', description, gmKeys: ['name:mestre a'] },
+        { ...base, id: 'b', title: 'Noites em Boston (Mesa 2)', description, gmKeys: ['name:mestre a'] },
+      );
+      expect(result.signals.same_title_and_gm).toBe(false);
+    });
+  });
+
+  describe('pares de tabela (arquivada entra como alvo; arquivada x arquivada não)', () => {
+    it('ignora par arquivada x arquivada mesmo com score alto', () => {
+      const pairs = [{
+        left: row({ id: 'a', title: 'Ecos Bastardos', description: 'Aventura de horror.', archived: true, gm_id: 'gm-1' }),
+        right: row({ id: 'b', title: 'Ecos Bastardos', description: 'Aventura de horror.', archived: true, gm_id: 'gm-1' }),
+      }];
+      expect(buildTableCandidates(pairs)).toEqual([]);
+    });
+
+    it('marca par arquivada x visível com mesmo título e GM', () => {
+      const pairs = [{
+        left: row({ id: 'a', title: 'Maldição de Strahd', archived: true, actual_gm_name: 'Mestre A' }),
+        right: row({ id: 'b', title: 'A maldição de Strahd', description: 'Texto novo.', actual_gm_name: 'Mestre A' }),
+      }];
+      const out = buildTableCandidates(pairs);
+      expect(out).toHaveLength(1);
+      expect(out[0]?.score).toBeGreaterThanOrEqual(0.75);
+    });
+  });
+
+  describe('série numerada não vira duplicata, nem pelo score base', () => {
+    it('isNumberedSeries reconhece só número diferente', () => {
+      expect(isNumberedSeries('Noites em Boston (Mesa 1)', 'Noites em Boston (Mesa 2)')).toBe(true);
+      expect(isNumberedSeries('Noites em Boston', 'Noites em Boston')).toBe(false);
+      expect(isNumberedSeries('Noites em Boston (Mesa 1)', 'Noites em Nova York (Mesa 1)')).toBe(false);
+    });
+
+    it('texto idêntico com número diferente fica abaixo do limiar', () => {
+      const description = 'Sessões investigativas em Boston, década de 1920.';
+      const result = scoreTableDuplicate(
+        { ...base, title: 'Noites em Boston (Mesa 1)', description, gmKeys: ['name:mestre a'] },
+        { ...base, id: 'b', title: 'Noites em Boston (Mesa 2)', description, gmKeys: ['name:mestre a'] },
+      );
+      expect(result.score).toBeLessThan(0.75);
+    });
+  });
+
+  describe('rascunho x rascunho (pares gravados em discord_duplicate_candidates)', () => {
+    const draftRow = (caseId: string, title: string, rawGm: string) => ({
+      parse_case_id: caseId,
+      draft_id: `draft-${caseId}`,
+      normalized_payload: { table: { title, description: '', raw_gm_name: rawGm } },
+      parsed_payload: null,
+    });
+
+    it('casa dois rascunhos pendentes do mesmo título e GM, nos dois sentidos', () => {
+      const out = buildDraftPairCandidates([
+        draftRow('case-a', 'Miasma - RPG', 'Mestre E'),
+        draftRow('case-b', 'Miasma - RPG', 'Mestre E'),
+      ]);
+      expect(out).toHaveLength(2);
+      expect(out.map((p) => [p.parse_case_id, p.candidate_case_id])).toEqual([['case-a', 'case-b'], ['case-b', 'case-a']]);
+      expect(out[0]?.signals_json.source).toBe('draft_scan');
+    });
+
+    it('não casa rascunhos de séries numeradas', () => {
+      const out = buildDraftPairCandidates([
+        draftRow('case-a', 'Noites em Boston (Mesa 1)', 'Mestre E'),
+        draftRow('case-b', 'Noites em Boston (Mesa 2)', 'Mestre E'),
+      ]);
+      expect(out).toEqual([]);
+    });
+
+    it('sinaliza dois rascunhos pendentes idênticos sem GM (texto igual, nenhuma mesa no banco)', () => {
+      const same = (caseId: string) => ({
+        parse_case_id: caseId,
+        draft_id: `draft-${caseId}`,
+        normalized_payload: { table: { title: 'Miasma - RPG', description: 'Campanha de terror cósmico em Lisboa.' } },
+        parsed_payload: null,
+      });
+      const out = buildDraftPairCandidates([same('case-a'), same('case-b')]);
+      expect(out.map((p) => [p.parse_case_id, p.candidate_case_id])).toEqual([['case-a', 'case-b'], ['case-b', 'case-a']]);
+    });
+
+    it('decisão do admin em A-B bloqueia o par nos dois sentidos', () => {
+      const decided = new Set([draftPairKey('draft-case-b', 'draft-case-a')]);
+      expect(buildDraftPairCandidates([draftRow('case-a', 'Miasma - RPG', 'Mestre E'), draftRow('case-b', 'Miasma - RPG', 'Mestre E')], decided)).toEqual([]);
+    });
+
+    it('decisão sobrevive a parse_case novo do mesmo rascunho (chave é o draft, não o case)', () => {
+      const decided = new Set([draftPairKey('draft-case-a', 'draft-case-b')]);
+      const rowsAfterReparse = [draftRow('case-a2', 'Miasma - RPG', 'Mestre E'), draftRow('case-b', 'Miasma - RPG', 'Mestre E')]
+        .map((r) => ({ ...r, draft_id: r.parse_case_id === 'case-a2' ? 'draft-case-a' : r.draft_id }));
+      expect(buildDraftPairCandidates(rowsAfterReparse, decided)).toEqual([]);
+    });
+  });
+
+  describe('rascunho x mesa (inclui arquivada e GM do rascunho)', () => {
+    const draftRow = (title: string, rawGm: string) => ({
+      parse_case_id: 'case-1',
+      draft_id: 'draft-1',
+      normalized_payload: { table: { title, description: '', raw_gm_name: rawGm } },
+      parsed_payload: null,
+    });
+
+    it('casa rascunho com mesa arquivada de mesmo título e GM', () => {
+      const out = buildDraftCandidates(
+        [draftRow('Dungeons of Drakkenheim', 'Mestre C')],
+        [row({ id: 'table-1', title: 'Dungeons of Drakkenheim', archived: true, actual_gm_name: 'Mestre C' })],
+      );
+      expect(out).toHaveLength(1);
+      expect(out[0]?.table_id).toBe('table-1');
+      expect(out[0]?.candidate_parse_case_id).toBe('case-1');
+    });
+
+    it('não casa rascunho com mesa de título igual e GM diferente sem outro sinal', () => {
+      const out = buildDraftCandidates(
+        [draftRow('Dungeons of Drakkenheim', 'Mestre C')],
+        [row({ id: 'table-1', title: 'Dungeons of Drakkenheim', archived: false, actual_gm_name: 'Mestre D' })],
+      );
+      expect(out).toEqual([]);
+    });
   });
 });
 

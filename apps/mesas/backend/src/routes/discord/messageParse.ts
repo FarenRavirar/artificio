@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { db } from '../../db/index.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import { parseDiscordMessage, ensureSystemSuggestionForDraft } from './utils.js';
+import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
 
 const router = Router();
 
@@ -81,6 +82,7 @@ router.post('/:id/parse', requireAdmin, async (req: Request, res: Response) => {
       message.discord_thread_name ?? message.discord_message_id,
     );
 
+    await triggerTableDuplicateScan('parse');
     return res.json({ data: draft });
   } catch (error: unknown) {
     console.error('[POST /admin/discord/messages/:id/parse]', error);

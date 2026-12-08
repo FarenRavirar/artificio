@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import type { DuplicateCandidate, DuplicateCandidateDecision } from '../types';
+import { listTableDuplicateCandidates, type TableDuplicateCandidate } from '../../admin/api/tableDuplicatesApi';
 
 interface DuplicatesTabProps {
   readonly draftId: string;
@@ -20,6 +21,13 @@ const statusLabel: Record<DuplicateCandidate['status'], string> = {
   update_existing: 'Marcada p/ atualizar existente',
 };
 
+const tableStatusLabel: Record<TableDuplicateCandidate['status'], string> = {
+  candidate: 'Aguardando revisão',
+  confirmed_duplicate: 'Confirmada como duplicata',
+  rejected_duplicate: 'Rejeitada (não é duplicata)',
+  update_existing: 'Marcada p/ atualizar existente',
+};
+
 function signalBadges(signals: Record<string, unknown>): string[] {
   const labels: Array<[string, string]> = [
     ['raw_hash_exact', 'texto idêntico'],
@@ -28,16 +36,20 @@ function signalBadges(signals: Record<string, unknown>): string[] {
     ['same_channel', 'mesmo canal'],
     ['same_author', 'mesmo autor'],
     ['same_system_hint', 'mesmo sistema'],
+    ['same_title_and_gm', 'mesmo título e GM'],
   ];
   return labels.filter(([key]) => signals[key] === true).map(([, label]) => label);
 }
 
+// Duas fontes: pares rascunho x rascunho/parser (decisão aqui) e pares com mesa (só leitura;
+// a decisão é tomada em /gestao/mesas/duplicatas, mesmo badge da lista de rascunhos).
 export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplicateCandidate }: DuplicatesTabProps) {
   const [state, setState] = useState<{
     draftId: string;
     candidates: DuplicateCandidate[] | null;
     error: string | null;
   }>({ draftId, candidates: null, error: null });
+  const [tableState, setTableState] = useState<{ draftId: string; items: TableDuplicateCandidate[] }>({ draftId, items: [] });
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -58,6 +70,20 @@ export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplica
     return () => { cancelled = true; };
   }, [draftId, listDuplicateCandidates]);
 
+  useEffect(() => {
+    let cancelled = false;
+    listTableDuplicateCandidates()
+      .then((data) => {
+        if (cancelled) return;
+        setTableState({ draftId, items: data.filter((c) => c.candidate_draft_id === draftId) });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setTableState({ draftId, items: [] });
+      });
+    return () => { cancelled = true; };
+  }, [draftId]);
+
   const handleResolve = async (candidateId: string, status: DuplicateCandidateDecision) => {
     setResolvingId(candidateId);
     try {
@@ -74,15 +100,40 @@ export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplica
     }
   };
 
+  const tableItems = tableState.draftId === draftId ? tableState.items : [];
+  const tableSection = tableItems.length > 0 && (
+    <div className="space-y-2">
+      {tableItems.map((candidate) => (
+        <div key={candidate.id} className="rounded-lg border border-white/10 bg-white/5 p-3">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-orange-300">{candidate.table_title}</span>
+            {candidate.table_archived_at && <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-white/60">arquivada</span>}
+            <span className="text-white/50 text-xs">score: {(candidate.score * 100).toFixed(0)}%</span>
+            <span className="text-white/50 text-xs">{tableStatusLabel[candidate.status]}</span>
+          </div>
+          {candidate.status === 'candidate' && (
+            <a className="mt-2 inline-block text-xs text-cyan-300 underline" href="/gestao/mesas/duplicatas">Decidir em Possíveis duplicatas</a>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+
   const isLoading = state.draftId !== draftId || state.candidates === null && state.error === null;
   if (isLoading) return <p className="text-white/50 text-sm">Buscando candidatos de duplicata...</p>;
   if (state.error) return <p className="text-red-300 text-sm" role="alert">{state.error}</p>;
   if (!state.candidates || state.candidates.length === 0) {
-    return <p className="text-white/50 text-sm">Nenhum candidato de duplicata encontrado para este draft.</p>;
+    return (
+      <div className="space-y-3">
+        {tableSection}
+        {!tableSection && <p className="text-white/50 text-sm">Nenhum candidato de duplicata encontrado para este draft.</p>}
+      </div>
+    );
   }
 
   return (
     <div className="space-y-3">
+      {tableSection}
       {state.candidates.map((candidate) => {
         const badges = signalBadges(candidate.signals);
         const isPending = candidate.status === 'candidate';
