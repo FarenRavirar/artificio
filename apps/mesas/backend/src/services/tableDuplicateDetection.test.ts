@@ -105,6 +105,26 @@ describe('tableDuplicateDetection', () => {
       expect(out).toHaveLength(1);
       expect(out[0]?.score).toBeGreaterThanOrEqual(0.75);
     });
+
+    it('mesa nova de "Não é duplicata" x arquivada da mesma mensagem: par decidido, não vira pendente', async () => {
+      const { separateTableSourceId } = await import('../discord/separateTableSourceId.js');
+      const messageId = '6f1d2c3a-0000-4000-8000-000000000001';
+      const pairs = [{
+        left: row({ id: 'a', title: 'Maldição de Strahd', archived: true, source_id: messageId, actual_gm_name: 'Mestre A' }),
+        right: row({ id: 'b', title: 'Maldição de Strahd', actual_gm_name: 'Mestre A', source_id: separateTableSourceId(messageId) }),
+      }];
+      expect(buildTableCandidates(pairs)).toEqual([]);
+    });
+
+    it('mesa nova x original da mesma mensagem continua sem pendência mesmo com a original desarquivada', async () => {
+      const { separateTableSourceId } = await import('../discord/separateTableSourceId.js');
+      const messageId = '6f1d2c3a-0000-4000-8000-000000000002';
+      const pairs = [{
+        left: row({ id: 'a', title: 'Maldição de Strahd', archived: false, source_id: messageId, actual_gm_name: 'Mestre A' }),
+        right: row({ id: 'b', title: 'Maldição de Strahd', actual_gm_name: 'Mestre A', source_id: separateTableSourceId(messageId) }),
+      }];
+      expect(buildTableCandidates(pairs)).toEqual([]);
+    });
   });
 
   describe('série numerada não vira duplicata, nem pelo score base', () => {

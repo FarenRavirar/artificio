@@ -193,8 +193,9 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
     expect(triggerTableDuplicateScan).not.toHaveBeenCalled();
   });
 
-  it('"Não é duplicata" só registra: grava rejected_duplicate e feedback not_duplicate, sem tocar rascunho nem mesa', async () => {
+  it('"Não é duplicata" publica o rascunho como mesa nova: grava rejected_duplicate, feedback not_duplicate e sync sem acceptArchivedUpdate', async () => {
     mockCandidateAndTarget({ draft_id: 'draft-1', discord_message_id: 'm1' });
+    vi.mocked(syncDiscordDraftToTable).mockResolvedValue({ tableId: 'table-new', created: true });
     const { trx, updates } = setupTransaction({
       candidateRow: { ...reimportCandidate, status: 'rejected_duplicate' },
       feedbackId: 'fb-1',
@@ -213,9 +214,44 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
       feedback_type: 'not_duplicate',
       scope_json: { table_duplicate_candidate_id: 'cand-1' },
     }));
-    expect(updates.discord_import_table_drafts).toBeUndefined();
-    expect(db.updateTable).not.toHaveBeenCalled();
-    expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
+    // Sync normal (sem acceptArchivedUpdate): a decisão gravada faz o sync criar a mesa nova.
+    expect(syncDiscordDraftToTable).toHaveBeenCalledWith('draft-1');
     expect(syncImportDraftToTable).not.toHaveBeenCalled();
+    // A mesa arquivada não é escrita pela rota.
+    expect(db.updateTable).not.toHaveBeenCalledWith('tables');
+    expect(triggerTableDuplicateScan).toHaveBeenCalledTimes(1);
+  });
+
+  it('"Não é duplicata" em rascunho do inbox usa o sync do inbox com o nome do admin', async () => {
+    mockCandidateAndTarget({ draft_id: 'draft-1', discord_message_id: null });
+    vi.mocked(syncImportDraftToTable).mockResolvedValue({ tableId: 'table-new', created: true });
+    setupTransaction({ candidateRow: { ...reimportCandidate, status: 'rejected_duplicate' }, feedbackId: 'fb-1' });
+
+    const res = await request(app)
+      .patch('/api/v1/admin/table-duplicate-candidates/cand-1')
+      .send({ status: 'rejected_duplicate' });
+
+    expect(res.status).toBe(200);
+    expect(syncImportDraftToTable).toHaveBeenCalledWith('draft-1', 'Admin Teste');
+    expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
+  });
+
+  it('"Não é duplicata" com falha na publicação: 422 com o motivo, candidato volta a candidate e feedback sai', async () => {
+    mockCandidateAndTarget({ draft_id: 'draft-1', discord_message_id: 'm1' });
+    const { DraftStateError } = await import('../../discord/syncHelpers.js');
+    vi.mocked(syncDiscordDraftToTable).mockRejectedValue(new DraftStateError('Título obrigatório para sync.'));
+    setupTransaction({ candidateRow: { ...reimportCandidate, status: 'rejected_duplicate' }, feedbackId: 'fb-1' });
+
+    const res = await request(app)
+      .patch('/api/v1/admin/table-duplicate-candidates/cand-1')
+      .send({ status: 'rejected_duplicate' });
+
+    expect(res.status).toBe(422);
+    expect(res.body.error).toBe('Título obrigatório para sync.');
+    const releaseUpdate = vi.mocked(db.updateTable).mock.results[0]?.value as FakeChain;
+    expect(releaseUpdate.set).toHaveBeenCalledWith(expect.objectContaining({ status: 'candidate' }));
+    expect(releaseUpdate.where).toHaveBeenCalledWith('status', '=', 'rejected_duplicate');
+    expect(db.deleteFrom).toHaveBeenCalledWith('discord_parse_feedback');
+    expect(triggerTableDuplicateScan).not.toHaveBeenCalled();
   });
 });

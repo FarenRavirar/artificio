@@ -247,7 +247,8 @@ async function releaseCandidateDecision(candidate: DuplicateCandidate, decision:
 
 // Efeito real da reimportação: "Confirmar duplicata" descarta o rascunho pelo fluxo de rejeição
 // compartilhado; "Atualizar existente" aplica o conteúdo na mesa arquivada (sem desarquivar);
-// "Não é duplicata" só registra.
+// "Não é duplicata" publica o rascunho como mesa nova separada (sync sem acceptArchivedUpdate, que
+// lê a decisão 'rejected_duplicate' já gravada e cria a mesa nova; a arquivada não muda).
 async function applyReimportDecision(
   parseCaseId: string,
   decision: DuplicateDecision,
@@ -267,6 +268,10 @@ async function applyReimportDecision(
   } else if (decision === 'update_existing') {
     if (target.discord_message_id) await syncDiscordDraftToTable(target.draft_id, { acceptArchivedUpdate: true });
     else await syncImportDraftToTable(target.draft_id, adminDisplayName, { acceptArchivedUpdate: true });
+  } else if (target.discord_message_id) {
+    await syncDiscordDraftToTable(target.draft_id);
+  } else {
+    await syncImportDraftToTable(target.draft_id, adminDisplayName);
   }
 }
 

@@ -11,6 +11,7 @@ import { getDiscordBotToken } from './config.js';
 import { extractDraftScope, parseActionFromDraftStatus, recordDraftParseCase, recordParseFeedback } from './parseLearning.js';
 import { isResolvableUrl } from '../utils/contactUrls.js';
 import { isValidEmail } from '../utils/validation.js';
+import { separateTableSourceId } from './separateTableSourceId.js';
 import { z } from 'zod';
 
 export class DraftNotFoundError extends Error {
@@ -30,7 +31,7 @@ export class DraftStateError extends Error {
 // Mensagem de origem já virou mesa arquivada: nada é sobrescrito nem desarquivado antes da decisão do admin.
 export class ArchivedTableDecisionError extends DraftStateError {
   constructor(public readonly tableId: string, tableTitle: string) {
-    super(`A mensagem desta mesa já virou a mesa arquivada "${tableTitle}". A mesa e o rascunho não foram alterados. Decida em Duplicatas: "Confirmar duplicata" descarta o rascunho; "Atualizar existente" aplica o conteúdo na mesa arquivada (ela continua arquivada); "Não é duplicata" só registra.`);
+    super(`A mensagem desta mesa já virou a mesa arquivada "${tableTitle}". A mesa e o rascunho não foram alterados. Decida em Duplicatas: "Confirmar duplicata" descarta o rascunho; "Atualizar existente" aplica o conteúdo na mesa arquivada (ela continua arquivada); "Não é duplicata" cria uma mesa nova separada, e a arquivada não muda.`);
     this.name = 'ArchivedTableDecisionError';
   }
 }
@@ -656,20 +657,24 @@ async function ensureDraftParseCase(
 
 // Decisão de reimportação de mesa arquivada: linha em table_duplicate_candidates (draft x mesa arquivada),
 // com kind marcado para a decisão do admin aplicar o efeito certo. Não sobrescreve decisão já tomada.
-// Lê o status depois do upsert: só retorna se o admin já escolheu "Atualizar existente"; qualquer
-// outra decisão (ou ausência de decisão) lança erro.
+// Lê o status depois do upsert. Devolve 'update' ("Atualizar existente") ou 'separate' ("Não é duplicata":
+// o sync cria mesa nova, a arquivada não muda). Qualquer outra decisão (ou ausência) lança erro.
+// `table` com source_id !== sourceId é a própria mesa nova: não cria outra por cima dela.
 async function recordArchivedReimportDecision(
   draft: { id: string; status: string },
   payload: ImportTableDraft,
   messageRow: Record<string, unknown>,
-  table: { id: string; title: string },
-): Promise<void> {
+  table: { id: string; title: string; source_id: string | null },
+  sourceId: string,
+): Promise<'update' | 'separate'> {
   const parseCaseId = await ensureDraftParseCase(draft, payload, messageRow);
   if (!parseCaseId) {
     throw new DraftStateError(`A mensagem desta mesa já virou a mesa arquivada "${table.title}". Nada foi alterado, e o caso não pôde ser registrado. Sincronize de novo.`);
   }
 
-  const signals = { kind: 'reimport_archived', draft_id: draft.id };
+  // separate_table: a arquivada é a mesa nova criada por "Não é duplicata" (não a original). Avisa o admin no painel.
+  const isSeparate = table.source_id !== sourceId;
+  const signals = { kind: 'reimport_archived', draft_id: draft.id, separate_table: isSeparate };
   await db
     .insertInto('table_duplicate_candidates')
     .values({ table_id: table.id, candidate_parse_case_id: parseCaseId, score: 1, signals_json: signals })
@@ -687,13 +692,20 @@ async function recordArchivedReimportDecision(
 
   switch (decision?.status) {
     case 'update_existing':
-      return;
+      return 'update';
     case 'confirmed_duplicate':
       await rejectDraftsWithFeedback([draft.id], null, 'archived_duplicate');
       throw new DraftStateError(`A mensagem desta mesa já virou a mesa arquivada "${table.title}". A decisão "Confirmar duplicata" já foi registrada: o rascunho foi descartado. Nada foi alterado na mesa.`);
     case 'rejected_duplicate':
-      throw new DraftStateError(`A mensagem desta mesa já virou a mesa arquivada "${table.title}". A decisão "Não é duplicata" já foi registrada, então o rascunho não sincroniza. Nada foi alterado.`);
+      if (table.source_id !== sourceId) {
+        throw new DraftStateError(`A mesa nova desta mensagem ("${table.title}") está arquivada. Desarquive-a para sincronizar, ou decida "Atualizar existente" para aplicar nela. Nada foi alterado.`);
+      }
+      return 'separate';
     default:
+      // Mesa nova arquivada: "Não é duplicata" não cria outra (ver case 'rejected_duplicate'); o aviso não pode prometer isso.
+      if (isSeparate) {
+        throw new DraftStateError(`A mesa nova desta mensagem ("${table.title}") está arquivada. Desarquive-a para sincronizar, ou decida "Atualizar existente" para aplicar nela. Nada foi alterado.`);
+      }
       throw new ArchivedTableDecisionError(table.id, table.title);
   }
 }
@@ -769,19 +781,26 @@ export async function syncDraftToTable(
   const sourceId = config.getSourceId(messageRow);
   const sourceUrl = config.getSourceUrl(messageRow);
 
+  // Mesa nova de "Não é duplicata" tem source_id derivado da mensagem (separateTableSourceId) e vence a
+  // arquivada na consulta: re-sync cai na nova, nunca na arquivada nem numa terceira. Uma consulta só.
+  const separateSourceId = separateTableSourceId(sourceId);
   const existingTable = await db
     .selectFrom('tables')
-    .select(['id', 'title', 'archived_at'])
-    .where('source_id', '=', sourceId)
+    .select(['id', 'title', 'archived_at', 'source_id'])
+    .where('source_id', 'in', [sourceId, separateSourceId])
+    .orderBy(sql<boolean>`source_id = ${separateSourceId}`, 'desc')
+    .limit(1)
     .executeTakeFirst();
 
   // Mesa arquivada da mesma mensagem: aviso + decisão do admin, sem UPDATE silencioso.
   // Antes do upload da capa: a recusa não altera o rascunho nem gasta upload no Cloudinary.
   let acceptArchived = options.acceptArchivedUpdate === true;
+  let createSeparate = false;
   if (existingTable?.archived_at && !acceptArchived) {
-    await recordArchivedReimportDecision(draft, payload, messageRow, existingTable);
+    const outcome = await recordArchivedReimportDecision(draft, payload, messageRow, existingTable, sourceId);
+    if (outcome === 'separate') createSeparate = true;
     // Só chega aqui com a decisão "Atualizar existente" já gravada pelo admin.
-    acceptArchived = true;
+    else acceptArchived = true;
   }
 
   const imageUpload = await uploadCoverForDraft(draftId, payload, draft.image_upload_attempts ?? 0);
@@ -806,7 +825,7 @@ export async function syncDraftToTable(
   let tableId: string;
   let created: boolean;
 
-  if (existingTable) {
+  if (existingTable && !createSeparate) {
     tableId = existingTable.id;
     created = false;
 
@@ -859,7 +878,7 @@ export async function syncDraftToTable(
       });
     } catch (error: unknown) {
       if (!(error instanceof ArchivedRaceError)) throw error;
-      await recordArchivedReimportDecision(draft, payload, messageRow, existingTable);
+      await recordArchivedReimportDecision(draft, payload, messageRow, existingTable, sourceId);
       // Decisão "Atualizar existente" já existia: o UPDATE não pode ser repetido sem nova chamada.
       throw new DraftStateError(`A mesa "${existingTable.title}" foi arquivada durante a sincronização. Nada foi alterado; sincronize de novo.`);
     }
@@ -868,7 +887,7 @@ export async function syncDraftToTable(
     if (!payload.table.title) throw new config.ValidationError(['title']);
     const slug = TableService.generateSlug(payload.table.title);
     const tableData = buildTableData(payload, {
-      sourceId,
+      sourceId: createSeparate ? separateSourceId : sourceId,
       sourceUrl,
       gmName,
     }, slug, coverUrl);

@@ -1,14 +1,25 @@
 import type { Mock } from 'vitest';
 
 vi.mock('../../db', () => ({ db: { selectFrom: vi.fn(), updateTable: vi.fn(), insertInto: vi.fn(), transaction: vi.fn() } }));
+vi.mock('../../repositories/tableRepository.js', () => ({
+  TableRepository: { createTableWithRelations: vi.fn(async () => ({ id: 'table-new' })) },
+}));
 
 import { db } from '../../db/index.js';
+import { TableRepository } from '../../repositories/tableRepository.js';
 import { ArchivedTableDecisionError, DraftStateError } from '../syncHelpers.js';
+import { separateTableSourceId } from '../separateTableSourceId.js';
 import { syncDiscordDraftToTable } from '../syncDiscordDraftToTable.js';
 
+// Chain fake: qualquer método devolve o próprio builder; executeTakeFirst devolve `value`.
 function row(value: unknown) {
-  const chain = { select: () => chain, selectAll: () => chain, where: () => chain, innerJoin: () => chain, orderBy: () => chain, limit: () => chain, executeTakeFirst: async () => value };
-  return chain;
+  const chain: Record<string, unknown> = {};
+  for (const method of ['select', 'selectAll', 'where', 'innerJoin', 'orderBy', 'limit', 'values', 'onConflict', 'set', 'returning', 'returningAll']) {
+    chain[method] = vi.fn(() => chain);
+  }
+  chain.executeTakeFirst = vi.fn(async () => value);
+  chain.execute = vi.fn(async () => []);
+  return chain as Record<string, Mock>;
 }
 
 function insertCapture() {
@@ -29,6 +40,15 @@ const payload = {
   missing_fields: [],
 };
 
+const SEPARATE_ID = separateTableSourceId('m1');
+
+// Transação do UPDATE do rascunho (fim do sync): chain genérica, sem falhar.
+function okTransaction() {
+  const trx = { updateTable: vi.fn(() => row(undefined)), insertInto: vi.fn(() => row(undefined)), deleteFrom: vi.fn(() => row(undefined)) };
+  vi.mocked(db.transaction).mockReturnValue({ execute: async (fn: (t: unknown) => Promise<unknown>) => fn(trx) } as never);
+  return trx;
+}
+
 // Mesa arquivada com a mesma origem (source_id) da mensagem reimportada.
 describe('reimportação de mensagem de mesa arquivada', () => {
   beforeEach(() => {
@@ -40,7 +60,7 @@ describe('reimportação de mensagem de mesa arquivada', () => {
     (db.selectFrom as Mock)
       .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
       .mockReturnValueOnce(row({ id: 'm1' }))
-      .mockReturnValueOnce(row({ id: 'table-archived', title: 'Maldição de Strahd', archived_at: new Date('2026-06-01') }))
+      .mockReturnValueOnce(row({ id: 'table-archived', title: 'Maldição de Strahd', archived_at: new Date('2026-06-01'), source_id: 'm1' }))
       .mockReturnValueOnce(row({ id: 'case-1' }))
       // Status da decisão lido depois do upsert: sem decisão ainda, segue o aviso.
       .mockReturnValueOnce(row({ status: 'candidate' }));
@@ -52,9 +72,11 @@ describe('reimportação de mensagem de mesa arquivada', () => {
     expect(error).toBeInstanceOf(DraftStateError);
     expect((error as Error).message).toContain('Maldição de Strahd');
     expect((error as Error).message).toContain('A mesa e o rascunho não foram alterados');
+    expect((error as Error).message).toContain('cria uma mesa nova separada');
     // Nenhuma escrita em tables nem em drafts: o UPDATE silencioso não roda mais.
     expect(db.updateTable).not.toHaveBeenCalled();
     expect(db.transaction).not.toHaveBeenCalled();
+    expect(TableRepository.createTableWithRelations).not.toHaveBeenCalled();
     // Aviso: linha de decisão draft x mesa arquivada, marcada como reimportação.
     expect(db.insertInto).toHaveBeenCalledWith('table_duplicate_candidates');
     expect(capture.values[0]).toMatchObject({
@@ -68,7 +90,7 @@ describe('reimportação de mensagem de mesa arquivada', () => {
     (db.selectFrom as Mock)
       .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
       .mockReturnValueOnce(row({ id: 'm1' }))
-      .mockReturnValueOnce(row({ id: 'table-active', title: 'Maldição de Strahd', archived_at: null }));
+      .mockReturnValueOnce(row({ id: 'table-active', title: 'Maldição de Strahd', archived_at: null, source_id: 'm1' }));
     (db.transaction as Mock).mockReturnValue({ execute: async () => { throw new Error('transação alcançada'); } });
 
     const error = await syncDiscordDraftToTable('d1').catch((e: unknown) => e);
@@ -80,22 +102,81 @@ describe('reimportação de mensagem de mesa arquivada', () => {
     expect(db.insertInto).not.toHaveBeenCalled();
   });
 
-  it('decisão "Não é duplicata" já gravada: erro claro, sem pedir decisão de novo', async () => {
+  it('"Não é duplicata" gravado: cria a mesa nova com source_id próprio; a arquivada não é escrita', async () => {
+    const lookup = row({ id: 'table-archived', title: 'Maldição de Strahd', archived_at: new Date('2026-06-01'), source_id: 'm1' });
+    (db.selectFrom as Mock)
+      .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
+      .mockReturnValueOnce(row({ id: 'm1' }))
+      .mockReturnValueOnce(lookup)
+      .mockReturnValueOnce(row({ id: 'case-1' }))
+      .mockReturnValueOnce(row({ status: 'rejected_duplicate' }));
+    (db.insertInto as Mock).mockImplementation(() => row(undefined));
+    const trx = okTransaction();
+
+    const result = await syncDiscordDraftToTable('d1');
+
+    expect(result).toEqual({ tableId: 'table-new', created: true });
+    expect(TableRepository.createTableWithRelations).toHaveBeenCalledWith(
+      expect.objectContaining({ source_id: SEPARATE_ID, status: 'draft', origin: 'imported' }),
+      expect.anything(),
+      expect.anything(),
+    );
+    // A arquivada não entra em UPDATE; o rascunho vira synced apontando para a mesa nova.
+    expect(db.updateTable).not.toHaveBeenCalledWith('tables');
+    expect(trx.updateTable).toHaveBeenCalledWith('discord_import_table_drafts');
+  });
+
+  it('mesa nova já arquivada: aviso sem prometer mesa nova (DraftStateError) e marca separate_table no caso', async () => {
     const capture = insertCapture();
     (db.selectFrom as Mock)
       .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
       .mockReturnValueOnce(row({ id: 'm1' }))
-      .mockReturnValueOnce(row({ id: 'table-archived', title: 'Maldição de Strahd', archived_at: new Date('2026-06-01') }))
-      .mockReturnValueOnce(row({ id: 'case-1' }))
-      .mockReturnValueOnce(row({ status: 'rejected_duplicate' }));
+      .mockReturnValueOnce(row({ id: 'table-new', title: 'Maldição de Strahd', archived_at: new Date('2026-06-02'), source_id: SEPARATE_ID }))
+      .mockReturnValueOnce(row({ id: 'case-3' }))
+      .mockReturnValueOnce(row({ status: 'candidate' }));
     (db.insertInto as Mock).mockImplementation(() => capture.chain);
 
     const error = await syncDiscordDraftToTable('d1').catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(DraftStateError);
     expect(error).not.toBeInstanceOf(ArchivedTableDecisionError);
-    expect((error as Error).message).toContain('"Não é duplicata" já foi registrada');
-    expect((error as Error).message).not.toContain('Decida em Duplicatas');
+    expect((error as Error).message).toContain('Desarquive-a');
+    expect(capture.values[0]).toMatchObject({ signals_json: { kind: 'reimport_archived', separate_table: true } });
+    expect(TableRepository.createTableWithRelations).not.toHaveBeenCalled();
+  });
+
+  it('re-sync: a consulta de mesa procura a identidade nova antes da arquivada', async () => {
+    (db.selectFrom as Mock)
+      .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
+      .mockReturnValueOnce(row({ id: 'm1' }))
+      .mockReturnValueOnce(row({ id: 'table-new', title: 'Maldição de Strahd', archived_at: null, source_id: SEPARATE_ID }));
+    (db.transaction as Mock).mockReturnValue({ execute: async () => { throw new Error('transação alcançada'); } });
+
+    const error = await syncDiscordDraftToTable('d1').catch((e: unknown) => e);
+
+    // Mesa nova não arquivada: segue o UPDATE normal dela, sem aviso nem nova mesa.
+    expect((error as Error).message).toBe('transação alcançada');
+    expect(TableRepository.createTableWithRelations).not.toHaveBeenCalled();
+    expect(db.insertInto).not.toHaveBeenCalled();
+    const lookupSelect = vi.mocked(db.selectFrom).mock.results[2]?.value as Record<string, Mock>;
+    expect(lookupSelect.where).toHaveBeenCalledWith('source_id', 'in', ['m1', SEPARATE_ID]);
+  });
+
+  it('re-sync com a mesa nova arquivada e decisão "Não é duplicata": não cria terceira mesa', async () => {
+    const capture = insertCapture();
+    (db.selectFrom as Mock)
+      .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
+      .mockReturnValueOnce(row({ id: 'm1' }))
+      .mockReturnValueOnce(row({ id: 'table-new', title: 'Maldição de Strahd', archived_at: new Date('2026-06-02'), source_id: SEPARATE_ID }))
+      .mockReturnValueOnce(row({ id: 'case-2' }))
+      .mockReturnValueOnce(row({ status: 'rejected_duplicate' }));
+    (db.insertInto as Mock).mockImplementation(() => capture.chain);
+
+    const error = await syncDiscordDraftToTable('d1').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(DraftStateError);
+    expect((error as Error).message).toContain('Desarquive-a');
+    expect(TableRepository.createTableWithRelations).not.toHaveBeenCalled();
     expect(db.transaction).not.toHaveBeenCalled();
   });
 
@@ -104,7 +185,7 @@ describe('reimportação de mensagem de mesa arquivada', () => {
     (db.selectFrom as Mock)
       .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
       .mockReturnValueOnce(row({ id: 'm1' }))
-      .mockReturnValueOnce(row({ id: 'table-archived', title: 'Maldição de Strahd', archived_at: new Date('2026-06-01') }))
+      .mockReturnValueOnce(row({ id: 'table-archived', title: 'Maldição de Strahd', archived_at: new Date('2026-06-01'), source_id: 'm1' }))
       .mockReturnValueOnce(row(undefined));
     // Insert do caso falha (chain sem returning): recordParseCase devolve null.
     (db.insertInto as Mock).mockImplementation(() => capture.chain);
@@ -118,5 +199,18 @@ describe('reimportação de mensagem de mesa arquivada', () => {
     // Nenhuma linha de decisão (candidato) foi inserida, e a mesa não foi alterada.
     expect(db.insertInto).not.toHaveBeenCalledWith('table_duplicate_candidates');
     expect(db.updateTable).not.toHaveBeenCalled();
+  });
+});
+
+describe('separateTableSourceId', () => {
+  it('é determinístico, UUID válido e nunca igual ao id da mensagem', () => {
+    const id = separateTableSourceId('6f1d2c3a-0000-4000-8000-000000000001');
+    expect(id).toBe(separateTableSourceId('6f1d2c3a-0000-4000-8000-000000000001'));
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(id).not.toBe('6f1d2c3a-0000-4000-8000-000000000001');
+  });
+
+  it('mensagens diferentes geram identidades diferentes', () => {
+    expect(separateTableSourceId('m1')).not.toBe(separateTableSourceId('m2'));
   });
 });

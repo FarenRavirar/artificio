@@ -17,6 +17,20 @@ function readDraftTitle(candidate: TableDuplicateCandidate): string {
   return typeof title === 'string' && title.trim() ? title : 'Rascunho';
 }
 
+// Reimportação de mesa arquivada (kind marcado pelo sync). 'original': a arquivada é a mesa de origem, e
+// "Não é duplicata" cria mesa nova separada. 'separate': a arquivada já é a mesa nova criada antes, e
+// "Não é duplicata" não cria outra (o admin precisa desarquivá-la ou atualizar).
+function reimportKind(candidate: TableDuplicateCandidate): 'original' | 'separate' | null {
+  const signals = candidate.signals_json;
+  if (!signals || typeof signals !== 'object' || Array.isArray(signals)) return null;
+  const record = signals as Record<string, unknown>;
+  if (record.kind !== 'reimport_archived') return null;
+  return record.separate_table === true ? 'separate' : 'original';
+}
+
+const NOT_DUPLICATE_HINT = 'Cria uma mesa nova separada com o rascunho; a mesa arquivada não muda.';
+const NOT_DUPLICATE_SEPARATE_HINT = 'A mesa nova já está arquivada: "Não é duplicata" não cria outra. Desarquive-a, ou use "Atualizar existente".';
+
 const decisions: Array<{ status: TableDuplicateDecision; label: string }> = [
   { status: 'confirmed_duplicate', label: 'Confirmar duplicata' },
   { status: 'rejected_duplicate', label: 'Não é duplicata' },
@@ -86,6 +100,7 @@ export function TableDuplicatesPanel() {
 
       {candidates.map((candidate) => {
         const isDraftPair = Boolean(candidate.candidate_draft_id);
+        const kind = reimportKind(candidate);
         return (
           <article key={candidate.id} className="rounded-xl border border-white/10 bg-white/5 p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -112,12 +127,23 @@ export function TableDuplicatesPanel() {
             </div>
 
             {candidate.status === 'candidate' && (
-              <div className="mt-4 flex flex-wrap gap-2">
-                {decisions.map((decision) => (
-                  <button key={decision.status} type="button" disabled={resolvingId !== null || loading} onClick={() => resolve(candidate.id, decision.status)} className="rounded-lg border border-white/15 px-3 py-2 text-xs text-white hover:bg-white/10 disabled:opacity-50">
-                    {decision.label}
-                  </button>
-                ))}
+              <div className="mt-4 space-y-2">
+                {kind === 'original' && (
+                  <p className="text-xs text-amber-200">
+                    Esta mensagem já virou a mesa arquivada. &quot;Não é duplicata&quot;: {NOT_DUPLICATE_HINT} &quot;Atualizar existente&quot; aplica o conteúdo nela, sem desarquivar.
+                  </p>
+                )}
+                {kind === 'separate' && <p className="text-xs text-amber-200">{NOT_DUPLICATE_SEPARATE_HINT}</p>}
+                <div className="flex flex-wrap gap-2">
+                  {decisions.map((decision) => {
+                    const hint = decision.status === 'rejected_duplicate' && kind === 'original' ? NOT_DUPLICATE_HINT : undefined;
+                    return (
+                      <button key={decision.status} type="button" title={hint} disabled={resolvingId !== null || loading} onClick={() => resolve(candidate.id, decision.status)} className="rounded-lg border border-white/15 px-3 py-2 text-xs text-white hover:bg-white/10 disabled:opacity-50">
+                        {decision.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </article>

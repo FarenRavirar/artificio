@@ -2,6 +2,7 @@ import { sql, type Kysely, type Transaction } from 'kysely';
 import { db } from '../db/index.js';
 import type { Database } from '../db/types.js';
 import { normalizeDraftPayload } from '../discord/syncHelpers.js';
+import { separateTableSourceId } from '../discord/separateTableSourceId.js';
 
 export type DuplicateSignals = {
   title_similarity: number;
@@ -126,11 +127,20 @@ type ActiveTableRow = {
   description: string | null;
   system_id: string | null;
   source_url: string | null;
+  source_id?: string | null;
   gm_id: string | null;
   actual_gm_name: string | null;
   master_display_name: string | null;
   archived: boolean;
 };
+
+// Mesa nova criada por "Não é duplicata" e a original da mesma mensagem (separateTableSourceId): par já
+// decidido pelo admin. Vale com a original arquivada ou desarquivada; o scan não o reabre como pendente.
+function isSeparateOfOriginal(left: ActiveTableRow, right: ActiveTableRow): boolean {
+  const isSeparate = (original: ActiveTableRow, separate: ActiveTableRow) =>
+    original.source_id != null && separate.source_id === separateTableSourceId(original.source_id);
+  return isSeparate(left, right) || isSeparate(right, left);
+}
 
 function tableGmKeys(table: Pick<ActiveTableRow, 'gm_id' | 'actual_gm_name' | 'master_display_name'>): string[] {
   return [table.gm_id ? `id:${table.gm_id}` : null, gmNameKey(table.actual_gm_name), gmNameKey(table.master_display_name)]
@@ -156,9 +166,9 @@ function toComparable(table: ActiveTableRow): DuplicateComparable {
 // preservando o limiar de 0.75 e a ordenação canônica de id já existentes.
 async function preselectActiveTablePairs(trx: Transaction<Database>): Promise<Array<{ left: ActiveTableRow; right: ActiveTableRow }>> {
   const rows = await sql<{
-    left_id: string; left_title: string; left_description: string | null; left_system_id: string | null; left_source_url: string | null;
+    left_id: string; left_title: string; left_description: string | null; left_system_id: string | null; left_source_url: string | null; left_source_id: string | null;
     left_gm_id: string | null; left_actual_gm_name: string | null; left_master_display_name: string | null; left_archived: boolean;
-    right_id: string; right_title: string; right_description: string | null; right_system_id: string | null; right_source_url: string | null;
+    right_id: string; right_title: string; right_description: string | null; right_system_id: string | null; right_source_url: string | null; right_source_id: string | null;
     right_gm_id: string | null; right_actual_gm_name: string | null; right_master_display_name: string | null; right_archived: boolean;
   }>`
     WITH normalized AS (
@@ -168,9 +178,9 @@ async function preselectActiveTablePairs(trx: Transaction<Database>): Promise<Ar
       WHERE status IN ('active', 'full')
     )
     SELECT
-      a.id AS left_id, a.title AS left_title, a.description AS left_description, a.system_id AS left_system_id, a.source_url AS left_source_url,
+      a.id AS left_id, a.title AS left_title, a.description AS left_description, a.system_id AS left_system_id, a.source_url AS left_source_url, a.source_id AS left_source_id,
       a.gm_id AS left_gm_id, a.actual_gm_name AS left_actual_gm_name, a.master_display_name AS left_master_display_name, a.archived_at IS NOT NULL AS left_archived,
-      b.id AS right_id, b.title AS right_title, b.description AS right_description, b.system_id AS right_system_id, b.source_url AS right_source_url,
+      b.id AS right_id, b.title AS right_title, b.description AS right_description, b.system_id AS right_system_id, b.source_url AS right_source_url, b.source_id AS right_source_id,
       b.gm_id AS right_gm_id, b.actual_gm_name AS right_actual_gm_name, b.master_display_name AS right_master_display_name, b.archived_at IS NOT NULL AS right_archived
     FROM normalized a
     JOIN normalized b ON a.id < b.id
@@ -187,11 +197,11 @@ async function preselectActiveTablePairs(trx: Transaction<Database>): Promise<Ar
 
   return rows.rows.map((row) => ({
     left: {
-      id: row.left_id, title: row.left_title, description: row.left_description, system_id: row.left_system_id, source_url: row.left_source_url,
+      id: row.left_id, title: row.left_title, description: row.left_description, system_id: row.left_system_id, source_url: row.left_source_url, source_id: row.left_source_id,
       gm_id: row.left_gm_id, actual_gm_name: row.left_actual_gm_name, master_display_name: row.left_master_display_name, archived: row.left_archived,
     },
     right: {
-      id: row.right_id, title: row.right_title, description: row.right_description, system_id: row.right_system_id, source_url: row.right_source_url,
+      id: row.right_id, title: row.right_title, description: row.right_description, system_id: row.right_system_id, source_url: row.right_source_url, source_id: row.right_source_id,
       gm_id: row.right_gm_id, actual_gm_name: row.right_actual_gm_name, master_display_name: row.right_master_display_name, archived: row.right_archived,
     },
   }));
@@ -220,6 +230,7 @@ export function buildTableCandidates(
 
   for (const { left, right } of pairs) {
     if (left.archived && right.archived) continue;
+    if (isSeparateOfOriginal(left, right)) continue;
     const scored = scoreTableDuplicate(toComparable(left), toComparable(right));
     if (scored.score >= 0.75) {
       const [tableId, candidateTableId] = left.id < right.id ? [left.id, right.id] : [right.id, left.id];
@@ -363,7 +374,7 @@ export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: numb
     // Arquivadas entram como alvo contra rascunho (reimportação de mesa já auto-arquivada).
     const activeTableRows = await trx
       .selectFrom('tables')
-      .select(['id', 'title', 'description', 'system_id', 'source_url', 'gm_id', 'actual_gm_name', 'master_display_name', 'archived_at'])
+      .select(['id', 'title', 'description', 'system_id', 'source_url', 'source_id', 'gm_id', 'actual_gm_name', 'master_display_name', 'archived_at'])
       .where('status', 'in', ['active', 'full'])
       .execute();
     const activeTables: ActiveTableRow[] = activeTableRows.map((row) => ({ ...row, archived: row.archived_at !== null }));
