@@ -140,6 +140,15 @@
         ]
       },
       {
+        "matcher": "Bash|PowerShell|Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/git-fora-de-subagente.js\""
+          }
+        ]
+      },
+      {
         "matcher": "Edit|Write",
         "hooks": [
           {
@@ -149,6 +158,9 @@
         ]
       }
     ]
+  },
+  "env": {
+    "PONYTAIL_DEFAULT_MODE": "ultra"
   },
   "enabledPlugins": {
     "typescript-lsp@claude-plugins-official": false,

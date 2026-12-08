@@ -57,6 +57,19 @@ describe('DuplicatesTab: pares com mesa (só leitura)', () => {
     expect(screen.queryByText('Outra mesa')).not.toBeInTheDocument();
   });
 
+  it('mesa em rascunho recebe o selo "não publicada"', async () => {
+    listMock.mockResolvedValue([tableCandidate({ table_title: 'Mesa de rascunho', table_status: 'draft', candidate_draft_id: 'draft-1' })]);
+    render(
+      <DuplicatesTab
+        draftId="draft-1"
+        listDuplicateCandidates={vi.fn().mockResolvedValue([])}
+        resolveDuplicateCandidate={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('Mesa de rascunho')).toBeInTheDocument();
+    expect(screen.getByText('não publicada')).toBeInTheDocument();
+  });
+
   it('erro na busca de candidatos não esconde os pares com mesa', async () => {
     listMock.mockResolvedValue([tableCandidate({ table_title: 'Mesa visível', candidate_draft_id: 'draft-1' })]);
     render(

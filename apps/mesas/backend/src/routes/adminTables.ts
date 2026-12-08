@@ -139,8 +139,9 @@ router.post('/tables/batch', authMiddleware, async (req: Request, res: Response)
 });
 
 // Spec 077: scanner. Nunca decide, mescla ou apaga mesa sozinho (PATCH só muda o status
-// do candidato). Compara mesas status='active', visíveis ou arquivadas (arquivada entra
-// como alvo; par arquivada×arquivada não entra) e rascunho×mesa. Ver scanTableDuplicateCandidates.
+// do candidato). Compara mesas com status 'draft', 'active' ou 'full', mais arquivadas
+// (arquivada entra como alvo; par arquivada×arquivada não entra) e rascunho×mesa. Ver scanTableDuplicateCandidates.
+// Esta lista não filtra por status: mesa 'draft' já aparece aqui depois do scan.
 router.post('/tables/duplicates/scan', authMiddleware, async (req: Request, res: Response) => {
   if (!requireAdminRole(req, res)) return;
   try {
@@ -152,6 +153,7 @@ router.post('/tables/duplicates/scan', authMiddleware, async (req: Request, res:
   }
 });
 
+// table_status / candidate_table_status: o painel não linka mesa 'draft' (não tem página pública) e mostra o selo.
 router.get('/tables/duplicates', authMiddleware, async (req: Request, res: Response) => {
   if (!requireAdminRole(req, res)) return;
   try {
@@ -171,8 +173,8 @@ router.get('/tables/duplicates', authMiddleware, async (req: Request, res: Respo
       .select([
         'candidate.id', 'candidate.score', 'candidate.signals_json', 'candidate.status',
         'candidate.reviewed_by', 'candidate.reviewed_at', 'candidate.created_at',
-        'active_table.id as table_id', 'active_table.slug as table_slug', 'active_table.title as table_title', 'active_table.archived_at as table_archived_at',
-        'other_table.id as candidate_table_id', 'other_table.slug as candidate_table_slug', 'other_table.title as candidate_table_title', 'other_table.archived_at as candidate_table_archived_at',
+        'active_table.id as table_id', 'active_table.slug as table_slug', 'active_table.title as table_title', 'active_table.archived_at as table_archived_at', 'active_table.status as table_status',
+        'other_table.id as candidate_table_id', 'other_table.slug as candidate_table_slug', 'other_table.title as candidate_table_title', 'other_table.archived_at as candidate_table_archived_at', 'other_table.status as candidate_table_status',
         'parse_case.id as candidate_parse_case_id', 'draft.id as candidate_draft_id',
         'draft.normalized_payload as candidate_draft_payload', 'draft.parsed_payload as candidate_draft_parsed_payload',
       ])

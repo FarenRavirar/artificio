@@ -11,6 +11,10 @@ export type DuplicateSignals = {
   same_source_url: boolean;
   same_system: boolean;
   same_title_and_gm: boolean;
+  // Mesmo mestre + descrição quase idêntica (corpo com tamanho mínimo), título reescrito.
+  same_gm_description: boolean;
+  // Mesmo mestre + título com erro de digitação (uma letra trocada/sobrando por palavra).
+  same_gm_title_typo: boolean;
 };
 
 export type DuplicateComparable = {
@@ -66,24 +70,85 @@ export function gmNameKey(name: string | null | undefined): string | null {
   return key ? `name:${key}` : null;
 }
 
-// Títulos iguais exceto pelo número (e o número difere) = série. Aplica-se ao score base.
+// Marcador de série: número ou romano ("Mesa 2", "Parte II", "Parte I"), em qualquer posição do título normalizado.
+const SERIES_NUMBER_RE = /^(\d+|i|ii|iii|iv|v|vi|vii|viii|ix|x)$/;
+// Letra solta ("Turma A") só conta no FIM, nos dois títulos. "Dungeons e Dragons" tem "e" no meio: não é série.
+const SERIES_LETTER_RE = /^[a-z]$/;
+
+// Títulos iguais exceto pelos marcadores (e os marcadores diferem) = série. Aplica-se ao score base.
 // titleKey nos dois lados antes de comparar: "A Maldição da Lua 1" e "Maldição da Lua 2" são série.
+// Sem marcador, "Parte I" e "Parte II" ou "Turma A" e "Turma B" não seriam vistas como série.
 export function isNumberedSeries(leftTitle: string, rightTitle: string): boolean {
-  const isNumber = (token: string) => /^\d+$/.test(token);
   const a = titleKey(leftTitle).split(' ');
   const b = titleKey(rightTitle).split(' ');
-  const numbersA = a.filter(isNumber).join(' ');
-  const numbersB = b.filter(isNumber).join(' ');
-  if (!numbersA && !numbersB) return false;
-  if (numbersA === numbersB) return false;
-  return a.filter((t) => !isNumber(t)).join(' ') === b.filter((t) => !isNumber(t)).join(' ');
+  const lastA = a[a.length - 1] ?? '';
+  const lastB = b[b.length - 1] ?? '';
+  if (SERIES_LETTER_RE.test(lastA) && SERIES_LETTER_RE.test(lastB) && lastA !== lastB
+    && a.slice(0, -1).join(' ') === b.slice(0, -1).join(' ')) return true;
+  const isMarker = (token: string) => SERIES_NUMBER_RE.test(token);
+  if (a.filter(isMarker).join(' ') === b.filter(isMarker).join(' ')) return false;
+  return a.filter((t) => !isMarker(t)).join(' ') === b.filter((t) => !isMarker(t)).join(' ');
+}
+
+// Mesma chave de GM em comum (id:, name:) — o mesmo mestre, a mesma regra do scorer e da pré-seleção SQL.
+function sharesGm(left: DuplicateComparable, right: DuplicateComparable): boolean {
+  const rightGm = new Set(right.gmKeys ?? []);
+  return (left.gmKeys ?? []).some((gm) => rightGm.has(gm));
 }
 
 function sameTitleAndGm(left: DuplicateComparable, right: DuplicateComparable): boolean {
   const key = titleKey(left.title);
   if (key.length < 3 || key !== titleKey(right.title)) return false;
-  const rightGm = new Set(right.gmKeys ?? []);
-  return (left.gmKeys ?? []).some((gm) => rightGm.has(gm));
+  return sharesGm(left, right);
+}
+
+// Descrição de repost quase idêntica, do mesmo mestre. Corpo com 40+ caracteres: "Vagas: 4. Gratuita."
+// sozinho é genérico e casa com qualquer mesa. Medido com o parser: a description traz o título na
+// primeira linha ("SMOKE357 Aventura Teste\n<corpo>"); tira essa linha, senão o título diferente
+// derruba a similaridade do corpo igual (0,79 com título, 1,0 sem).
+const SAME_GM_DESCRIPTION_MIN_SIMILARITY = 0.9;
+const SAME_GM_DESCRIPTION_MIN_LENGTH = 40;
+
+function descriptionBody(item: DuplicateComparable): string {
+  const [first = '', ...rest] = item.description.split('\n');
+  return normalizeText(first) === normalizeText(item.title) ? rest.join('\n') : item.description;
+}
+
+function sameGmSimilarDescription(left: DuplicateComparable, right: DuplicateComparable): boolean {
+  if (!sharesGm(left, right)) return false;
+  const bodyLeft = descriptionBody(left);
+  const bodyRight = descriptionBody(right);
+  if (normalizeText(bodyLeft).length < SAME_GM_DESCRIPTION_MIN_LENGTH) return false;
+  if (normalizeText(bodyRight).length < SAME_GM_DESCRIPTION_MIN_LENGTH) return false;
+  return textSimilarity(bodyLeft, bodyRight) >= SAME_GM_DESCRIPTION_MIN_SIMILARITY;
+}
+
+// Duas palavras (só letras, 4+) a uma letra de distância: troca, inserção ou remoção.
+// Palavra com dígito ou curta não entra: "Parte I"/"Parte II" e "Turma A"/"Turma B" são série.
+function isSingleTypo(a: string, b: string): boolean {
+  if (!/^[a-z]{4,}$/.test(a) || !/^[a-z]{4,}$/.test(b)) return false;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1);
+  const [shorter, longer] = a.length < b.length ? [a, b] : [b, a];
+  return longer.slice(i + 1) === shorter.slice(i);
+}
+
+// Mesmo mestre e título com erro de digitação: mesma quantidade de palavras, cada uma igual ou erro de
+// uma letra, de 1 a 2 palavras diferentes. "SMOKE357 Aventura Teste" x "SMOKE357 Aventra Tste".
+function sameGmTitleTypo(left: DuplicateComparable, right: DuplicateComparable): boolean {
+  if (!sharesGm(left, right)) return false;
+  const a = titleKey(left.title).split(' ');
+  const b = titleKey(right.title).split(' ');
+  if (a.length !== b.length) return false;
+  let differing = 0;
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] === b[index]) continue;
+    if (!isSingleTypo(a[index]!, b[index]!)) return false;
+    differing += 1;
+  }
+  return differing >= 1 && differing <= 2;
 }
 
 // sourceUrlIsIdentity: as duas pontas são mesas (não rascunho). Mesma source_url entre mesas é identidade
@@ -98,6 +163,8 @@ export function scoreTableDuplicate(
   const sameSourceUrl = Boolean(left.sourceUrl && right.sourceUrl && left.sourceUrl === right.sourceUrl);
   const sameSystem = Boolean(left.systemId && right.systemId && left.systemId === right.systemId);
   const sameTitleGm = sameTitleAndGm(left, right);
+  const sameGmDescription = sameGmSimilarDescription(left, right);
+  const sameGmTypo = sameGmTitleTypo(left, right);
 
   let score = titleSimilarity * 0.52 + descriptionSimilarity * 0.36;
   // Achado bot review PR #159: mesma source_url é sinal quase-definitivo
@@ -108,9 +175,12 @@ export function scoreTableDuplicate(
   // Mesmo título (após artigo) e mesmo GM qualificam mesmo com descrição vazia ou
   // reescrita: repost do mesmo anúncio. Piso, sem mexer nos pesos.
   if (sameTitleGm) score = Math.max(score, 0.75);
+  // Mesmo mestre com descrição quase idêntica ou título com erro de digitação: piso 0.75 (aviso). A série
+  // cai no teto abaixo, então estes pisos nunca a levam ao limiar.
+  if (sameGmDescription || sameGmTypo) score = Math.max(score, 0.75);
   if (sameSystem) score += 0.08;
-  // Série numerada (Mesa 1 / Mesa 2) é sessão distinta, não duplicata: nenhum sinal a leva ao limiar.
-  // Exceção: mesma source_url entre duas mesas (medido em prod: séries têm source_url NULL).
+  // Série numerada (Mesa 1 / Mesa 2; Parte I / Parte II; Turma A / Turma B) é sessão distinta, não duplicata:
+  // nenhum sinal a leva ao limiar. Exceção: mesma source_url entre duas mesas (medido em prod: séries têm source_url NULL).
   const keepsSourceUrlIdentity = Boolean(options.sourceUrlIsIdentity && sameSourceUrl);
   if (!keepsSourceUrlIdentity && isNumberedSeries(left.title, right.title)) score = Math.min(score, 0.74);
 
@@ -122,6 +192,8 @@ export function scoreTableDuplicate(
       same_source_url: sameSourceUrl,
       same_system: sameSystem,
       same_title_and_gm: sameTitleGm,
+      same_gm_description: sameGmDescription,
+      same_gm_title_typo: sameGmTypo,
     },
   };
 }
@@ -178,7 +250,7 @@ function toComparable(table: ActiveTableRow): DuplicateComparable {
 // Achado bot review PR #159: pré-seleção via pg_trgm (extension já habilitada,
 // migration_17_setting_and_styles.sql) evita trazer todas as mesas ativas pro
 // Node e escorar full-scan O(N²) em memória — Postgres filtra pares prováveis
-// (título/descrição com trigram similarity, ou mesma source_url) antes de
+// (título com trigram similarity, mesma source_url ou mesmo mestre) antes de
 // scoreTableDuplicate rodar. Score final/sinais continuam calculados no Node,
 // preservando o limiar de 0.75 e a ordenação canônica de id já existentes.
 async function preselectActiveTablePairs(trx: Transaction<Database>): Promise<Array<{ left: ActiveTableRow; right: ActiveTableRow }>> {
@@ -188,13 +260,28 @@ async function preselectActiveTablePairs(trx: Transaction<Database>): Promise<Ar
     right_id: string; right_title: string; right_description: string | null; right_system_id: string | null; right_source_url: string | null; right_source_id: string | null;
     right_gm_id: string | null; right_actual_gm_name: string | null; right_master_display_name: string | null; right_publisher_role: string | null; right_archived: boolean;
   }>`
-    WITH normalized AS (
-      -- Título normalizado uma vez por linha (não por par); status 'full' = mesa publicada lotada, ainda visível.
-      -- Mesma chave do scorer (normalizeText): NFD e sem marcas combinantes. translate() com lista fixa deixava "Å", "ñ" etc.
-      SELECT *, regexp_replace(normalize(lower(title), NFD), '[\\u0300-\\u036f]', '', 'g') AS norm
-      FROM tables
+    WITH norm_names AS (
+      -- Título e nomes de GM normalizados uma vez por linha (não por par). Mesma chave do scorer (normalizeText):
+      -- NFD sem marcas combinantes, minúsculas, e não-alfanumérico vira espaço. translate() com lista fixa deixava "Å", "ñ" etc.
+      SELECT t.*,
+        regexp_replace(normalize(lower(t.title), NFD), '[\\u0300-\\u036f]', '', 'g') AS norm,
+        btrim(regexp_replace(regexp_replace(normalize(lower(t.actual_gm_name), NFD), '[\\u0300-\\u036f]', '', 'g'), '[^a-z0-9]+', ' ', 'g')) AS gm_actual_norm,
+        btrim(regexp_replace(regexp_replace(normalize(lower(t.master_display_name), NFD), '[\\u0300-\\u036f]', '', 'g'), '[^a-z0-9]+', ' ', 'g')) AS gm_master_norm
+      FROM tables t
+      -- 'draft' = mesa sincronizada ainda não publicada (default do sync); 'full' = publicada lotada, ainda visível.
       -- Arquivada entra com qualquer status (arquivar não muda status; medido em prod: 1 arquivada 'cancelled').
-      WHERE status IN ('active', 'full') OR archived_at IS NOT NULL
+      WHERE t.status IN ('draft', 'active', 'full') OR t.archived_at IS NOT NULL
+    ),
+    normalized AS (
+      -- Lista de chaves de GM igual à do scorer (tableGmKeys): announcer só conta pelo mestre explícito (actual_gm_name),
+      -- porque gm_id e master_display_name dele são o perfil de quem publica. Com chave em comum, o par entra
+      -- mesmo com título e descrição muito diferentes: o scorer decide (repost com título reescrito).
+      SELECT n.*, ARRAY_REMOVE(ARRAY[
+        CASE WHEN n.publisher_role IS DISTINCT FROM 'announcer' AND n.gm_id IS NOT NULL THEN 'id:' || n.gm_id::text END,
+        CASE WHEN n.gm_actual_norm <> '' THEN 'name:' || n.gm_actual_norm END,
+        CASE WHEN n.publisher_role IS DISTINCT FROM 'announcer' AND n.gm_master_norm <> '' THEN 'name:' || n.gm_master_norm END
+      ], NULL) AS gm_keys
+      FROM norm_names n
     )
     SELECT
       a.id AS left_id, a.title AS left_title, a.description AS left_description, a.system_id AS left_system_id, a.source_url AS left_source_url, a.source_id AS left_source_id,
@@ -205,12 +292,14 @@ async function preselectActiveTablePairs(trx: Transaction<Database>): Promise<Ar
     JOIN normalized b ON a.id < b.id
     WHERE NOT (a.archived_at IS NOT NULL AND b.archived_at IS NOT NULL)
       -- Sem similaridade de descrição: com título < 0.3, score base máx. = 0.52*0.3 + 0.36 + 0.08 < 0.75.
-      -- Ressalva: piso sameTitleGm (título igual após normalização) com similaridade < 0.3 não entra aqui.
+      -- Pisos do scorer que não dependem de título parecido entram por chave de GM em comum (a.gm_keys && b.gm_keys):
+      -- sameTitleGm com título < 0.3, descrição quase idêntica e erro de digitação de mesmo mestre.
       -- Medido em prod: filtro por descrição levava ~6,8 s; sem ele ~0,15 s, mesmo conjunto de candidatos.
       -- norm: sem acento, como o scorer (normalizeText); unaccent exigiria migration.
       AND (
         similarity(a.norm, b.norm) >= 0.3
         OR (a.source_url IS NOT NULL AND a.source_url <> '' AND a.source_url = b.source_url)
+        OR a.gm_keys && b.gm_keys
       )
   `.execute(trx);
 
@@ -267,6 +356,11 @@ type DraftRow = {
   draft_id: string | null;
   normalized_payload: unknown;
   parsed_payload: unknown;
+  // Mensagem de origem: id interno (discord_import_messages.id / import_message_id), que é o table.source_id
+  // da mesa sincronizada dela. No Discord a FK do rascunho é discord_message_id, com esse mesmo id interno
+  // (syncDiscordDraftToTable: messageFk). Medido em prod: 174 rascunhos sincronizados batem com table.source_id.
+  discord_message_id?: string | null;
+  import_message_id?: string | null;
 };
 
 // Comparável de um rascunho; null se não tiver título (nada a comparar).
@@ -308,6 +402,16 @@ export async function loadDecidedTableDraftKeys(conn: Kysely<Database> | Transac
   return new Set(rows.map((row) => tableDraftKey(row.table_id, row.draft_id as string)));
 }
 
+// Mesa criada a partir da mesma mensagem do rascunho: a sincronizada (source_id = id da mensagem) ou a separada
+// ("Não é duplicata", source_id derivado do mesmo id). Outra mensagem nunca casa aqui.
+function isOwnMessageTable(draftRow: DraftRow, tableSourceId: string): boolean {
+  for (const messageId of [draftRow.discord_message_id, draftRow.import_message_id]) {
+    if (!messageId) continue;
+    if (tableSourceId === messageId || tableSourceId === separateTableSourceId(messageId)) return true;
+  }
+  return false;
+}
+
 // decidedKeys: pares mesa x rascunho que o admin já decidiu (tableDraftKey). Não voltam como pendentes.
 export function buildDraftCandidates(
   draftRows: DraftRow[],
@@ -322,6 +426,10 @@ export function buildDraftCandidates(
 
     for (const table of activeTables) {
       if (draftRow.draft_id && decidedKeys.has(tableDraftKey(table.id, draftRow.draft_id))) continue;
+      // Mesa da mesma mensagem é o próprio rascunho re-importado (sync acha por source_id e atualiza, não duplica).
+      // Com 'draft' no conjunto, a mesa sincronizada ainda não publicada casaria consigo mesma. A separada
+      // ("Não é duplicata") também é da mesma mensagem: o par já foi decidido, como em isSeparateOfOriginal.
+      if (table.source_id && isOwnMessageTable(draftRow, table.source_id)) continue;
       const scored = scoreTableDuplicate(comparable, toComparable(table));
       if (scored.score >= 0.75) {
         candidates.push({
@@ -434,18 +542,19 @@ export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: numb
     const pairs = await preselectActiveTablePairs(trx);
     const tableCandidates = buildTableCandidates(pairs);
 
-    // Arquivadas entram como alvo contra rascunho (reimportação de mesa já auto-arquivada).
+    // Arquivadas entram como alvo contra rascunho (reimportação de mesa já auto-arquivada). 'draft' também:
+    // mesa sincronizada e ainda não publicada é alvo de rascunho novo (smoke no beta: repostagem escapava).
     const activeTableRows = await trx
       .selectFrom('tables')
       .select(['id', 'title', 'description', 'system_id', 'source_url', 'source_id', 'gm_id', 'actual_gm_name', 'master_display_name', 'publisher_role', 'archived_at'])
-      .where((eb) => eb.or([eb('status', 'in', ['active', 'full']), eb('archived_at', 'is not', null)]))
+      .where((eb) => eb.or([eb('status', 'in', ['draft', 'active', 'full']), eb('archived_at', 'is not', null)]))
       .execute();
     const activeTables: ActiveTableRow[] = activeTableRows.map((row) => ({ ...row, archived: row.archived_at !== null }));
 
     const draftRows = await trx
       .selectFrom('discord_parse_cases as parse_case')
       .innerJoin('discord_import_table_drafts as draft', 'draft.id', 'parse_case.draft_id')
-      .select(['parse_case.id as parse_case_id', 'parse_case.draft_id', 'draft.normalized_payload', 'draft.parsed_payload'])
+      .select(['parse_case.id as parse_case_id', 'parse_case.draft_id', 'draft.normalized_payload', 'draft.parsed_payload', 'draft.discord_message_id', 'draft.import_message_id'])
       .where('draft.status', 'in', DRAFT_QUEUE_STATUSES)
       .distinctOn('parse_case.draft_id')
       .orderBy('parse_case.draft_id')

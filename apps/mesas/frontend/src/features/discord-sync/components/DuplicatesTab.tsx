@@ -144,6 +144,7 @@ export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplica
             <div key={candidate.id} className="rounded-lg border border-white/10 bg-white/5 p-3">
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="text-orange-300">{candidate.table_title}</span>
+                {candidate.table_status === 'draft' && <span className="rounded-full bg-cyan-500/20 px-2 py-0.5 text-xs text-cyan-200">não publicada</span>}
                 {candidate.table_archived_at && <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-white/60">arquivada</span>}
                 <span className="text-white/50 text-xs">score: {(candidate.score * 100).toFixed(0)}%</span>
                 <span className="text-white/50 text-xs">{tableStatusLabel[candidate.status]}</span>

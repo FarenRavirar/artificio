@@ -111,7 +111,12 @@ export function TableDuplicatesPanel() {
               <div>
                 <span className="rounded-full bg-amber-500/20 px-2 py-1 text-xs text-amber-200">{Math.round(candidate.score * 100)}% provável</span>
                 <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-                  <a className="text-orange-300 underline" href={`/mesas/${candidate.table_slug}`} target="_blank" rel="noreferrer">{candidate.table_title}</a>
+                  {candidate.table_status === 'draft' ? (
+                    <span className="text-orange-300">{candidate.table_title}</span>
+                  ) : (
+                    <a className="text-orange-300 underline" href={`/mesas/${candidate.table_slug}`} target="_blank" rel="noreferrer">{candidate.table_title}</a>
+                  )}
+                  {candidate.table_status === 'draft' && <span className="rounded-full bg-cyan-500/20 px-2 py-0.5 text-xs text-cyan-200">não publicada</span>}
                   {candidate.table_archived_at && <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-white/60">arquivada</span>}
                   {/* Achado bot review PR #159: /gestao/catalogo?tableId= não é rota tratada; deep link real é /painel?edit=. */}
                   <a className="text-white/50 underline" href={`/painel?edit=${candidate.table_id}`}>editar</a>
@@ -120,7 +125,12 @@ export function TableDuplicatesPanel() {
                     <a className="text-cyan-300 underline" href={`/gestao/mesas/rascunhos?draft=${candidate.candidate_draft_id}`}>{readDraftTitle(candidate)}</a>
                   ) : (
                     <>
-                      <a className="text-orange-300 underline" href={`/mesas/${candidate.candidate_table_slug}`} target="_blank" rel="noreferrer">{candidate.candidate_table_title}</a>
+                      {candidate.candidate_table_status === 'draft' ? (
+                        <span className="text-orange-300">{candidate.candidate_table_title}</span>
+                      ) : (
+                        <a className="text-orange-300 underline" href={`/mesas/${candidate.candidate_table_slug}`} target="_blank" rel="noreferrer">{candidate.candidate_table_title}</a>
+                      )}
+                      {candidate.candidate_table_status === 'draft' && <span className="rounded-full bg-cyan-500/20 px-2 py-0.5 text-xs text-cyan-200">não publicada</span>}
                       {candidate.candidate_table_archived_at && <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-white/60">arquivada</span>}
                       <a className="text-white/50 underline" href={`/painel?edit=${candidate.candidate_table_id}`}>editar</a>
                     </>
