@@ -1,4 +1,4 @@
-import { buildDraftCandidates, buildDraftPairCandidates, buildTableCandidates, chunkRows, draftPairKey, INSERT_BATCH_SIZE, isNumberedSeries, scoreTableDuplicate, textSimilarity, titleKey } from './tableDuplicateDetection.js';
+import { buildDraftCandidates, buildDraftPairCandidates, buildTableCandidates, chunkRows, draftPairKey, INSERT_BATCH_SIZE, isNumberedSeries, scoreTableDuplicate, tableDraftKey, textSimilarity, titleKey } from './tableDuplicateDetection.js';
 
 // Linhas no formato de ActiveTableRow. Títulos são de aventuras públicas; GM é fictício.
 function row(overrides: Partial<Parameters<typeof buildTableCandidates>[0][number]['left']> & { id: string; title: string }) {
@@ -9,6 +9,7 @@ function row(overrides: Partial<Parameters<typeof buildTableCandidates>[0][numbe
     gm_id: null,
     actual_gm_name: null,
     master_display_name: null,
+    publisher_role: 'gm',
     archived: false,
     ...overrides,
   };
@@ -104,6 +105,26 @@ describe('tableDuplicateDetection', () => {
       const out = buildTableCandidates(pairs);
       expect(out).toHaveLength(1);
       expect(out[0]?.score).toBeGreaterThanOrEqual(0.75);
+    });
+
+    it('divulgador (announcer) com mestres diferentes e mesmo gm_id do painel: título igual não vira par', () => {
+      // Divulgador publica pelo painel: gm_id e nome de perfil são dele, não do mestre.
+      const pairs = [{
+        // Mesmo nome de exibição por mesa nos dois lados: a chave não pode vir do nome do perfil/override do divulgador.
+        left: row({ id: 'a', title: 'Maldição de Strahd', description: null, publisher_role: 'announcer', gm_id: 'gm-divulgador', actual_gm_name: 'Ana', master_display_name: 'Divulgador' }),
+        right: row({ id: 'b', title: 'Maldição de Strahd', description: null, publisher_role: 'announcer', gm_id: 'gm-divulgador', actual_gm_name: 'Bruno', master_display_name: 'Divulgador' }),
+      }];
+      expect(buildTableCandidates(pairs)).toEqual([]);
+    });
+
+    it('mestre publicando com mesmo gm_id e mesmo título continua gerando par (descrições vazias)', () => {
+      const pairs = [{
+        left: row({ id: 'a', title: 'Maldição de Strahd', description: null, publisher_role: 'gm', gm_id: 'gm-1' }),
+        right: row({ id: 'b', title: 'Maldição de Strahd', description: null, publisher_role: 'gm', gm_id: 'gm-1' }),
+      }];
+      const out = buildTableCandidates(pairs);
+      expect(out).toHaveLength(1);
+      expect(out[0]?.signals_json.same_title_and_gm).toBe(true);
     });
 
     it('mesa nova de "Não é duplicata" x arquivada da mesma mensagem: par decidido, não vira pendente', async () => {
@@ -230,6 +251,15 @@ describe('tableDuplicateDetection', () => {
       expect(out).toHaveLength(1);
       expect(out[0]?.table_id).toBe('table-1');
       expect(out[0]?.candidate_parse_case_id).toBe('case-1');
+    });
+
+    it('decisão mesa x rascunho sobrevive a parse_case novo do mesmo rascunho (chave é table + draft)', () => {
+      const decided = new Set([tableDraftKey('table-1', 'draft-1')]);
+      const reparsed = { ...draftRow('Dungeons of Drakkenheim', 'Mestre C'), parse_case_id: 'case-2' };
+      const tables = [row({ id: 'table-1', title: 'Dungeons of Drakkenheim', archived: true, actual_gm_name: 'Mestre C' })];
+      expect(buildDraftCandidates([reparsed], tables, decided)).toEqual([]);
+      // Sem decisão, o mesmo case novo volta a ser candidato (rascunho ainda não revisado continua marcado).
+      expect(buildDraftCandidates([reparsed], tables)).toHaveLength(1);
     });
 
     it('não casa rascunho com mesa de título igual e GM diferente sem outro sinal', () => {

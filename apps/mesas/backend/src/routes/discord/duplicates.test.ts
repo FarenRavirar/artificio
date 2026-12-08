@@ -173,6 +173,42 @@ describe('discord duplicate candidates routes', () => {
     }));
   });
 
+  it('com draft nos dois lados, o update cobre todos os pares de cases desses dois rascunhos (inclusive históricos)', async () => {
+    const candidate = {
+      id: 'dup-1',
+      parse_case_id: 'case-1',
+      candidate_case_id: 'case-2',
+      status: 'candidate',
+      parse_draft_id: 'draft-1',
+      candidate_draft_id: 'draft-2',
+    };
+    mockDb.selectFrom.mockReturnValueOnce(chain({ executeTakeFirst: vi.fn().mockResolvedValue(candidate) }));
+    mockDb.selectFrom.mockReturnValueOnce(chain({ executeTakeFirst: vi.fn().mockResolvedValue(candidate) }));
+    const updateChain = chain({ executeTakeFirst: vi.fn().mockResolvedValue({ numUpdatedRows: 3n }) });
+    mockDb.updateTable.mockReturnValueOnce(updateChain);
+    mockDb.insertInto.mockReturnValueOnce(chain({ execute: vi.fn().mockResolvedValue(undefined) }));
+    mockDb.selectFrom.mockReturnValueOnce(chain({ executeTakeFirst: vi.fn().mockResolvedValue(undefined) }));
+
+    await request(makeApp())
+      .patch('/admin/discord/duplicate-candidates/dup-1')
+      .send({ status: 'rejected_duplicate' });
+
+    // Captura o callback do where(eb => eb.or([...])) e confere quantos disjuntos ele monta.
+    const subquery = chain();
+    const eb = Object.assign(vi.fn((..._args: unknown[]) => 'expr'), {
+      or: vi.fn((items: unknown[]) => ({ or: items })),
+      and: vi.fn((items: unknown[]) => ({ and: items })),
+      selectFrom: vi.fn(() => subquery),
+    });
+    const whereCallback = updateChain.where.mock.calls[0]?.[0] as (builder: typeof eb) => unknown;
+    whereCallback(eb);
+    // id + par exato (2 sentidos) + pares de rascunho (2 sentidos).
+    expect(eb.or.mock.calls[0]?.[0]).toHaveLength(4);
+    expect(eb.selectFrom).toHaveBeenCalledWith('discord_parse_cases');
+    expect(subquery.where).toHaveBeenCalledWith('draft_id', '=', 'draft-1');
+    expect(subquery.where).toHaveBeenCalledWith('draft_id', '=', 'draft-2');
+  });
+
   it('rejects invalid duplicate decisions', async () => {
     const response = await request(makeApp())
       .patch('/admin/discord/duplicate-candidates/dup-1')

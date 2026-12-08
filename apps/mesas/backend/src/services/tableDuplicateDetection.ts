@@ -131,6 +131,7 @@ type ActiveTableRow = {
   gm_id: string | null;
   actual_gm_name: string | null;
   master_display_name: string | null;
+  publisher_role: string | null;
   archived: boolean;
 };
 
@@ -142,7 +143,13 @@ function isSeparateOfOriginal(left: ActiveTableRow, right: ActiveTableRow): bool
   return isSeparate(left, right) || isSeparate(right, left);
 }
 
-function tableGmKeys(table: Pick<ActiveTableRow, 'gm_id' | 'actual_gm_name' | 'master_display_name'>): string[] {
+// Divulgador (publisher_role='announcer') publica pelo painel com gm_id e nome de perfil dele: essas
+// chaves não identificam o mestre. Só actual_gm_name (o mestre explícito, obrigatório para announcer,
+// CHECK tables_announcer_requires_name) entra. Mesma fonte que o sync usa (getGmName).
+function tableGmKeys(table: Pick<ActiveTableRow, 'gm_id' | 'actual_gm_name' | 'master_display_name' | 'publisher_role'>): string[] {
+  if (table.publisher_role === 'announcer') {
+    return [gmNameKey(table.actual_gm_name)].filter((key): key is string => key !== null);
+  }
   return [table.gm_id ? `id:${table.gm_id}` : null, gmNameKey(table.actual_gm_name), gmNameKey(table.master_display_name)]
     .filter((key): key is string => key !== null);
 }
@@ -167,9 +174,9 @@ function toComparable(table: ActiveTableRow): DuplicateComparable {
 async function preselectActiveTablePairs(trx: Transaction<Database>): Promise<Array<{ left: ActiveTableRow; right: ActiveTableRow }>> {
   const rows = await sql<{
     left_id: string; left_title: string; left_description: string | null; left_system_id: string | null; left_source_url: string | null; left_source_id: string | null;
-    left_gm_id: string | null; left_actual_gm_name: string | null; left_master_display_name: string | null; left_archived: boolean;
+    left_gm_id: string | null; left_actual_gm_name: string | null; left_master_display_name: string | null; left_publisher_role: string | null; left_archived: boolean;
     right_id: string; right_title: string; right_description: string | null; right_system_id: string | null; right_source_url: string | null; right_source_id: string | null;
-    right_gm_id: string | null; right_actual_gm_name: string | null; right_master_display_name: string | null; right_archived: boolean;
+    right_gm_id: string | null; right_actual_gm_name: string | null; right_master_display_name: string | null; right_publisher_role: string | null; right_archived: boolean;
   }>`
     WITH normalized AS (
       -- Título normalizado uma vez por linha (não por par); status 'full' = mesa publicada lotada, ainda visível.
@@ -179,9 +186,9 @@ async function preselectActiveTablePairs(trx: Transaction<Database>): Promise<Ar
     )
     SELECT
       a.id AS left_id, a.title AS left_title, a.description AS left_description, a.system_id AS left_system_id, a.source_url AS left_source_url, a.source_id AS left_source_id,
-      a.gm_id AS left_gm_id, a.actual_gm_name AS left_actual_gm_name, a.master_display_name AS left_master_display_name, a.archived_at IS NOT NULL AS left_archived,
+      a.gm_id AS left_gm_id, a.actual_gm_name AS left_actual_gm_name, a.master_display_name AS left_master_display_name, a.publisher_role AS left_publisher_role, a.archived_at IS NOT NULL AS left_archived,
       b.id AS right_id, b.title AS right_title, b.description AS right_description, b.system_id AS right_system_id, b.source_url AS right_source_url, b.source_id AS right_source_id,
-      b.gm_id AS right_gm_id, b.actual_gm_name AS right_actual_gm_name, b.master_display_name AS right_master_display_name, b.archived_at IS NOT NULL AS right_archived
+      b.gm_id AS right_gm_id, b.actual_gm_name AS right_actual_gm_name, b.master_display_name AS right_master_display_name, b.publisher_role AS right_publisher_role, b.archived_at IS NOT NULL AS right_archived
     FROM normalized a
     JOIN normalized b ON a.id < b.id
     WHERE NOT (a.archived_at IS NOT NULL AND b.archived_at IS NOT NULL)
@@ -198,11 +205,11 @@ async function preselectActiveTablePairs(trx: Transaction<Database>): Promise<Ar
   return rows.rows.map((row) => ({
     left: {
       id: row.left_id, title: row.left_title, description: row.left_description, system_id: row.left_system_id, source_url: row.left_source_url, source_id: row.left_source_id,
-      gm_id: row.left_gm_id, actual_gm_name: row.left_actual_gm_name, master_display_name: row.left_master_display_name, archived: row.left_archived,
+      gm_id: row.left_gm_id, actual_gm_name: row.left_actual_gm_name, master_display_name: row.left_master_display_name, publisher_role: row.left_publisher_role, archived: row.left_archived,
     },
     right: {
       id: row.right_id, title: row.right_title, description: row.right_description, system_id: row.right_system_id, source_url: row.right_source_url, source_id: row.right_source_id,
-      gm_id: row.right_gm_id, actual_gm_name: row.right_actual_gm_name, master_display_name: row.right_master_display_name, archived: row.right_archived,
+      gm_id: row.right_gm_id, actual_gm_name: row.right_actual_gm_name, master_display_name: row.right_master_display_name, publisher_role: row.right_publisher_role, archived: row.right_archived,
     },
   }));
 }
@@ -273,9 +280,27 @@ function draftComparable(draftRow: DraftRow): DuplicateComparable | null {
   };
 }
 
+// Mesa x rascunho decidido, por draft (não por parse_case): reparse grava case novo do mesmo rascunho.
+export function tableDraftKey(tableId: string, draftId: string): string {
+  return `${tableId}|${draftId}`;
+}
+
+export async function loadDecidedTableDraftKeys(conn: Kysely<Database> | Transaction<Database> = db): Promise<Set<string>> {
+  const rows = await conn
+    .selectFrom('table_duplicate_candidates as tdc')
+    .innerJoin('discord_parse_cases as pc', 'pc.id', 'tdc.candidate_parse_case_id')
+    .select(['tdc.table_id', 'pc.draft_id'])
+    .where('tdc.status', '!=', 'candidate')
+    .where('pc.draft_id', 'is not', null)
+    .execute();
+  return new Set(rows.map((row) => tableDraftKey(row.table_id, row.draft_id as string)));
+}
+
+// decidedKeys: pares mesa x rascunho que o admin já decidiu (tableDraftKey). Não voltam como pendentes.
 export function buildDraftCandidates(
   draftRows: DraftRow[],
   activeTables: ActiveTableRow[],
+  decidedKeys: ReadonlySet<string> = new Set(),
 ): DraftCandidateInsert[] {
   const candidates: DraftCandidateInsert[] = [];
 
@@ -284,6 +309,7 @@ export function buildDraftCandidates(
     if (!comparable) continue;
 
     for (const table of activeTables) {
+      if (draftRow.draft_id && decidedKeys.has(tableDraftKey(table.id, draftRow.draft_id))) continue;
       const scored = scoreTableDuplicate(comparable, toComparable(table));
       if (scored.score >= 0.75) {
         candidates.push({
@@ -374,7 +400,7 @@ export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: numb
     // Arquivadas entram como alvo contra rascunho (reimportação de mesa já auto-arquivada).
     const activeTableRows = await trx
       .selectFrom('tables')
-      .select(['id', 'title', 'description', 'system_id', 'source_url', 'source_id', 'gm_id', 'actual_gm_name', 'master_display_name', 'archived_at'])
+      .select(['id', 'title', 'description', 'system_id', 'source_url', 'source_id', 'gm_id', 'actual_gm_name', 'master_display_name', 'publisher_role', 'archived_at'])
       .where('status', 'in', ['active', 'full'])
       .execute();
     const activeTables: ActiveTableRow[] = activeTableRows.map((row) => ({ ...row, archived: row.archived_at !== null }));
@@ -390,8 +416,9 @@ export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: numb
       .execute();
 
     const decidedKeys = await loadDecidedDraftPairKeys(trx);
+    const decidedTableDraftKeys = await loadDecidedTableDraftKeys(trx);
 
-    const draftCandidates = buildDraftCandidates(draftRows, activeTables);
+    const draftCandidates = buildDraftCandidates(draftRows, activeTables, decidedTableDraftKeys);
     const draftPairs = buildDraftPairCandidates(draftRows, decidedKeys);
 
     // Id preservado: o upsert só atualiza linha status='candidate' (decisão nunca é tocada) e o DELETE

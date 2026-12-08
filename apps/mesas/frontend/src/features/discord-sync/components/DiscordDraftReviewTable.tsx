@@ -622,6 +622,7 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
           onBeforeSync={onBeforeSync}
           adminName={selectedDraft.discord_message_id ? undefined : adminName}
           onDuplicateResolved={() => { void refreshDuplicateCounts(); }}
+          onOpenTableDuplicates={() => navigate('/gestao/mesas/duplicatas')}
         />
       )}
     </div>

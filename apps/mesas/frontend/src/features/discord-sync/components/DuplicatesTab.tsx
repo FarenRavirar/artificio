@@ -9,6 +9,8 @@ interface DuplicatesTabProps {
   readonly resolveDuplicateCandidate: (candidateId: string, status: DuplicateCandidateDecision) => Promise<DuplicateCandidate>;
   /** Avisa o pai após decisão registrada, para recarregar o badge de duplicatas da lista. */
   readonly onResolved?: () => void;
+  /** Abre Possíveis duplicatas. O pai guarda alterações não salvas antes de navegar. */
+  readonly onOpenTableDuplicates?: () => void;
 }
 
 const matchKindLabel: Record<DuplicateCandidate['match_kind'], string> = {
@@ -45,7 +47,7 @@ function signalBadges(signals: Record<string, unknown>): string[] {
 
 // Duas fontes: pares rascunho x rascunho/parser (decisão aqui) e pares com mesa (só leitura;
 // a decisão é tomada em /gestao/mesas/duplicatas, mesmo badge da lista de rascunhos).
-export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplicateCandidate, onResolved }: DuplicatesTabProps) {
+export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplicateCandidate, onResolved, onOpenTableDuplicates }: DuplicatesTabProps) {
   const [state, setState] = useState<{
     draftId: string;
     candidates: DuplicateCandidate[] | null;
@@ -133,7 +135,10 @@ export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplica
                 <span className="text-white/50 text-xs">{tableStatusLabel[candidate.status]}</span>
               </div>
               {candidate.status === 'candidate' && (
-                <a className="mt-2 inline-block text-xs text-cyan-300 underline" href="/gestao/mesas/duplicatas">Decidir em Possíveis duplicatas</a>
+                onOpenTableDuplicates
+                  ? <button type="button" className="mt-2 inline-block text-xs text-cyan-300 underline" onClick={onOpenTableDuplicates}>Decidir em Possíveis duplicatas</button>
+                  : <a className="mt-2 inline-block text-xs text-cyan-300 underline" href="/gestao/mesas/duplicatas">Decidir em Possíveis duplicatas</a>
+
               )}
             </div>
           ))}

@@ -133,7 +133,10 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
 
     expect(res.status).toBe(200);
     expect(updates.table_duplicate_candidates[0].set).toHaveBeenCalledWith(expect.objectContaining({ status: 'update_existing' }));
-    expect(syncDiscordDraftToTable).toHaveBeenCalledWith('draft-1', { acceptArchivedUpdate: true });
+    expect(syncDiscordDraftToTable).toHaveBeenCalledWith('draft-1', {
+      acceptArchivedUpdate: true,
+      reimportDecision: { mode: 'update', parseCaseId: 'case-1' },
+    });
     expect(syncImportDraftToTable).not.toHaveBeenCalled();
     expect(triggerTableDuplicateScan).toHaveBeenCalledTimes(1);
   });
@@ -148,7 +151,10 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
       .send({ status: 'update_existing' });
 
     expect(res.status).toBe(200);
-    expect(syncImportDraftToTable).toHaveBeenCalledWith('draft-1', 'Admin Teste', { acceptArchivedUpdate: true });
+    expect(syncImportDraftToTable).toHaveBeenCalledWith('draft-1', 'Admin Teste', {
+      acceptArchivedUpdate: true,
+      reimportDecision: { mode: 'update', parseCaseId: 'case-1' },
+    });
     expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
   });
 
@@ -214,8 +220,8 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
       feedback_type: 'not_duplicate',
       scope_json: { table_duplicate_candidate_id: 'cand-1' },
     }));
-    // Sync normal (sem acceptArchivedUpdate): a decisão gravada faz o sync criar a mesa nova.
-    expect(syncDiscordDraftToTable).toHaveBeenCalledWith('draft-1');
+    // Sync normal (sem acceptArchivedUpdate): a decisão gravada, explícita, faz o sync criar a mesa nova.
+    expect(syncDiscordDraftToTable).toHaveBeenCalledWith('draft-1', { reimportDecision: { mode: 'separate', parseCaseId: 'case-1' } });
     expect(syncImportDraftToTable).not.toHaveBeenCalled();
     // A mesa arquivada não é escrita pela rota.
     expect(db.updateTable).not.toHaveBeenCalledWith('tables');
@@ -232,7 +238,7 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
       .send({ status: 'rejected_duplicate' });
 
     expect(res.status).toBe(200);
-    expect(syncImportDraftToTable).toHaveBeenCalledWith('draft-1', 'Admin Teste');
+    expect(syncImportDraftToTable).toHaveBeenCalledWith('draft-1', 'Admin Teste', { reimportDecision: { mode: 'separate', parseCaseId: 'case-1' } });
     expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
   });
 

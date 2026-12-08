@@ -2,7 +2,7 @@ import { db } from '../db/index.js';
 import { enqueueNotification } from '../services/notificationOutbox.js';
 import { deliverPendingNotifications } from '../services/notificationOutboxDelivery.js';
 import { Insertable, sql } from 'kysely';
-import { TablesTable, TableContactsTable, TableSchedulesTable, DayOfWeek, ScheduleFrequency, TableContactChannel, Database } from '../db/types.js';
+import { TablesTable, TableContactsTable, TableSchedulesTable, DayOfWeek, ScheduleFrequency, TableContactChannel, Database, DiscordDuplicateCandidateStatus } from '../db/types.js';
 import { TableRepository } from '../repositories/tableRepository.js';
 import { TableService } from '../services/tableService.js';
 import type { DiscordImageUploadStatus, ImportTableDraft } from './types.js';
@@ -36,9 +36,17 @@ export class ArchivedTableDecisionError extends DraftStateError {
   }
 }
 
+/** Decisão do admin sobre reimportação de mesa arquivada, com o caso de parse que ela decidiu. */
+export interface SyncReimportDecision {
+  mode: 'update' | 'separate';
+  parseCaseId: string;
+}
+
 export interface SyncDraftOptions {
   /** Só a decisão "Atualizar existente" passa true: única forma de sincronizar sobre mesa arquivada. */
   acceptArchivedUpdate?: boolean;
+  /** Decisão recém-gravada pelo admin: o sync age sobre ela, não sobre o estado relido. */
+  reimportDecision?: SyncReimportDecision;
 }
 
 export const VALID_DAYS: DayOfWeek[] = ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo'];
@@ -615,18 +623,16 @@ export async function rejectDraftsWithFeedback(draftIds: string[], adminUserId: 
     return updated;
   });
 
-  for (const draft of drafts) {
-    const payload = normalizeDraftPayload(draft.normalized_payload ?? draft.parsed_payload);
-    await recordParseFeedback({
-      draftId: draft.id,
-      feedbackType: 'discard',
-      beforeValue: 'draft',
-      afterValue: 'rejected',
-      reason,
-      scope: extractDraftScope(payload),
-      adminUserId,
-    });
-  }
+  // Cada feedback é uma linha independente, e recordParseFeedback captura o próprio erro: sem ordem a manter.
+  await Promise.all(drafts.map((draft) => recordParseFeedback({
+    draftId: draft.id,
+    feedbackType: 'discard',
+    beforeValue: 'draft',
+    afterValue: 'rejected',
+    reason,
+    scope: extractDraftScope(normalizeDraftPayload(draft.normalized_payload ?? draft.parsed_payload)),
+    adminUserId,
+  })));
   return drafts;
 }
 
@@ -636,6 +642,7 @@ async function ensureDraftParseCase(
   draft: { id: string; status: string },
   payload: ImportTableDraft,
   messageRow: Record<string, unknown>,
+  messageFk: string,
 ): Promise<string | null> {
   const parseCase = await db
     .selectFrom('discord_parse_cases')
@@ -645,14 +652,38 @@ async function ensureDraftParseCase(
     .limit(1)
     .executeTakeFirst();
   if (parseCase) return parseCase.id;
+  const isInbox = messageFk === 'import_message_id';
   return recordDraftParseCase({
     // messageRow é da tabela genérica config.messageTable; recordParseCase só lê campos de identificação e texto.
     message: messageRow as unknown as Parameters<typeof recordDraftParseCase>[0]['message'],
     draftId: draft.id,
+    // Inbox: o id da mensagem é de import_messages; sem zerar discord_message_id, ele iria para a coluna do Discord.
+    discordMessageId: isInbox ? null : undefined,
+    importMessageId: isInbox ? String(messageRow.id) : undefined,
     deterministicResult: payload,
     finalResult: payload,
     finalAction: parseActionFromDraftStatus(draft.status),
   });
+}
+
+interface DraftReimportDecisionRow {
+  status: DiscordDuplicateCandidateStatus;
+  parseCaseId: string;
+}
+
+// Decisão já gravada pelo admin para o par mesa x rascunho, em qualquer caso de parse do rascunho:
+// reparse grava caso novo e não pode apagar a decisão anterior. Com parseCaseId, só aquele caso.
+async function findDraftReimportDecision(draftId: string, tableId: string, parseCaseId?: string): Promise<DraftReimportDecisionRow | null> {
+  let query = db
+    .selectFrom('table_duplicate_candidates as candidate')
+    .innerJoin('discord_parse_cases as parse_case', 'parse_case.id', 'candidate.candidate_parse_case_id')
+    .select(['candidate.status', 'candidate.candidate_parse_case_id as parse_case_id'])
+    .where('parse_case.draft_id', '=', draftId)
+    .where('candidate.table_id', '=', tableId)
+    .where('candidate.status', '<>', 'candidate');
+  if (parseCaseId) query = query.where('candidate.candidate_parse_case_id', '=', parseCaseId);
+  const row = await query.orderBy('candidate.reviewed_at', 'desc').limit(1).executeTakeFirst();
+  return row ? { status: row.status, parseCaseId: row.parse_case_id as string } : null;
 }
 
 // Decisão de reimportação de mesa arquivada: linha em table_duplicate_candidates (draft x mesa arquivada),
@@ -666,29 +697,40 @@ async function recordArchivedReimportDecision(
   messageRow: Record<string, unknown>,
   table: { id: string; title: string; source_id: string | null },
   sourceId: string,
+  messageFk: string,
+  explicit?: SyncReimportDecision,
 ): Promise<'update' | 'separate'> {
-  const parseCaseId = await ensureDraftParseCase(draft, payload, messageRow);
-  if (!parseCaseId) {
-    throw new DraftStateError(`A mensagem desta mesa já virou a mesa arquivada "${table.title}". Nada foi alterado, e o caso não pôde ser registrado. Sincronize de novo.`);
-  }
-
   // separate_table: a arquivada é a mesa nova criada por "Não é duplicata" (não a original). Avisa o admin no painel.
   const isSeparate = table.source_id !== sourceId;
-  const signals = { kind: 'reimport_archived', draft_id: draft.id, separate_table: isSeparate };
-  await db
-    .insertInto('table_duplicate_candidates')
-    .values({ table_id: table.id, candidate_parse_case_id: parseCaseId, score: 1, signals_json: signals })
-    .onConflict((oc) => oc.columns(['table_id', 'candidate_parse_case_id']).where('candidate_parse_case_id', 'is not', null)
-      .doUpdateSet({ signals_json: signals, updated_at: new Date() })
-      .where('table_duplicate_candidates.status', '=', 'candidate'))
-    .execute();
 
-  const decision = await db
-    .selectFrom('table_duplicate_candidates')
-    .select(['status'])
-    .where('table_id', '=', table.id)
-    .where('candidate_parse_case_id', '=', parseCaseId)
-    .executeTakeFirst();
+  // Decisão já gravada vence sobre o caso mais novo: reparse cria caso sem decisão e não pode reabrir o aviso.
+  let decision = await findDraftReimportDecision(draft.id, table.id, explicit?.parseCaseId);
+  if (!decision && explicit) {
+    throw new DraftStateError(`A decisão desta reimportação de "${table.title}" não está registrada. Nada foi alterado.`);
+  }
+  if (!decision) {
+    const parseCaseId = await ensureDraftParseCase(draft, payload, messageRow, messageFk);
+    if (!parseCaseId) {
+      throw new DraftStateError(`A mensagem desta mesa já virou a mesa arquivada "${table.title}". Nada foi alterado, e o caso não pôde ser registrado. Sincronize de novo.`);
+    }
+
+    const signals = { kind: 'reimport_archived', draft_id: draft.id, separate_table: isSeparate };
+    await db
+      .insertInto('table_duplicate_candidates')
+      .values({ table_id: table.id, candidate_parse_case_id: parseCaseId, score: 1, signals_json: signals })
+      .onConflict((oc) => oc.columns(['table_id', 'candidate_parse_case_id']).where('candidate_parse_case_id', 'is not', null)
+        .doUpdateSet({ signals_json: signals, updated_at: new Date() })
+        .where('table_duplicate_candidates.status', '=', 'candidate'))
+      .execute();
+
+    const row = await db
+      .selectFrom('table_duplicate_candidates')
+      .select(['status'])
+      .where('table_id', '=', table.id)
+      .where('candidate_parse_case_id', '=', parseCaseId)
+      .executeTakeFirst();
+    decision = row ? { status: row.status, parseCaseId } : null;
+  }
 
   switch (decision?.status) {
     case 'update_existing':
@@ -794,13 +836,19 @@ export async function syncDraftToTable(
 
   // Mesa arquivada da mesma mensagem: aviso + decisão do admin, sem UPDATE silencioso.
   // Antes do upload da capa: a recusa não altera o rascunho nem gasta upload no Cloudinary.
-  let acceptArchived = options.acceptArchivedUpdate === true;
+  let acceptArchived = options.acceptArchivedUpdate === true || options.reimportDecision?.mode === 'update';
   let createSeparate = false;
   if (existingTable?.archived_at && !acceptArchived) {
-    const outcome = await recordArchivedReimportDecision(draft, payload, messageRow, existingTable, sourceId);
+    const explicitSeparate = options.reimportDecision?.mode === 'separate' ? options.reimportDecision : undefined;
+    const outcome = await recordArchivedReimportDecision(draft, payload, messageRow, existingTable, sourceId, config.messageFk, explicitSeparate);
     if (outcome === 'separate') createSeparate = true;
     // Só chega aqui com a decisão "Atualizar existente" já gravada pelo admin.
     else acceptArchived = true;
+  } else if (existingTable && !acceptArchived && existingTable.source_id === sourceId) {
+    // Original ativa com "Não é duplicata" já gravado para este rascunho (sync posterior, ou original desarquivada):
+    // a original não é sobrescrita; a mesa nova separada é criada.
+    const decided = await findDraftReimportDecision(draft.id, existingTable.id);
+    if (decided?.status === 'rejected_duplicate') createSeparate = true;
   }
 
   const imageUpload = await uploadCoverForDraft(draftId, payload, draft.image_upload_attempts ?? 0);
@@ -878,12 +926,11 @@ export async function syncDraftToTable(
       });
     } catch (error: unknown) {
       if (!(error instanceof ArchivedRaceError)) throw error;
-      await recordArchivedReimportDecision(draft, payload, messageRow, existingTable, sourceId);
+      await recordArchivedReimportDecision(draft, payload, messageRow, existingTable, sourceId, config.messageFk);
       // Decisão "Atualizar existente" já existia: o UPDATE não pode ser repetido sem nova chamada.
       throw new DraftStateError(`A mesa "${existingTable.title}" foi arquivada durante a sincronização. Nada foi alterado; sincronize de novo.`);
     }
   } else {
-    created = true;
     if (!payload.table.title) throw new config.ValidationError(['title']);
     const slug = TableService.generateSlug(payload.table.title);
     const tableData = buildTableData(payload, {
@@ -891,8 +938,29 @@ export async function syncDraftToTable(
       sourceUrl,
       gmName,
     }, slug, coverUrl);
-    const inserted = await TableRepository.createTableWithRelations(tableData, contacts, schedules);
-    tableId = inserted.id;
+    // Duas sincronizações da mesma mensagem (duplo clique, dois admins) passariam pelo lookup vazio e criariam
+    // duas mesas: source_id não é único. O lock por mensagem serializa a criação; quem espera refaz o lookup e
+    // vincula a mesa que a outra criou (mesmo efeito do retry sequencial). A inserção roda nesta mesma transação,
+    // então o lock só solta no commit, com a mesa visível. Upload já foi feito acima.
+    const placed = await db.transaction().execute(async (trx) => {
+      await trx
+        .selectNoFrom(sql`pg_advisory_xact_lock(hashtextextended(${`mesas:table-sync:${sourceId}`}, 0))`.as('lock'))
+        .execute();
+      const raced = await trx
+        .selectFrom('tables')
+        .select(['id', 'archived_at'])
+        .where('source_id', 'in', createSeparate ? [separateSourceId] : [sourceId, separateSourceId])
+        .executeTakeFirst();
+      if (raced) {
+        if (raced.archived_at) throw new DraftStateError(`A mesa desta mensagem foi arquivada durante a sincronização. Nada foi alterado; sincronize de novo.`);
+        return { id: raced.id, created: false };
+      }
+      // Mesma transação do lock: sem conexão extra enquanto o lock é segurado (pool não pode travar).
+      const inserted = await TableRepository.createTableWithRelations(tableData, contacts, schedules, trx);
+      return { id: inserted.id, created: true };
+    });
+    tableId = placed.id;
+    created = placed.created;
   }
 
   await db.transaction().execute(async (trx) => {

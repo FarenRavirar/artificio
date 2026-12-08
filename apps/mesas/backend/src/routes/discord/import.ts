@@ -42,9 +42,10 @@ async function respondImportSuccess(
   // importação. Dispara fire-and-forget (não atrasa a resposta HTTP) só quando
   // o parser efetivamente criou/atualizou draft; scan é full-scan (compara
   // todas mesas ativas + drafts pendentes), sem sentido rodar em import vazio.
+  // Descarte também conta: rascunho existente vira rejected e sai do conjunto que o scan compara.
   // Awaited: a resposta só sai com o scan commitado, então a lista já mostra o par. Falha do scan
   // só loga (o trigger não lança); o import já está commitado e não é desfeito.
-  if ((autoParse?.parsed ?? 0) > 0) await triggerTableDuplicateScan('json-import');
+  if ((autoParse?.parsed ?? 0) + (autoParse?.discarded ?? 0) > 0) await triggerTableDuplicateScan('json-import');
   res.json({
     data: {
       total: result.total,
@@ -288,7 +289,8 @@ router.post('/reparse', requireAdmin, async (req: Request, res: Response) => {
       }
     }
 
-    if (reparsed > 0) await triggerTableDuplicateScan('reparse');
+    // Descarte (discardParsedMessage) rejeita o rascunho existente e tira o caso do scan: sem scan, o par ficaria pendente.
+    if (reparsed > 0 || discarded > 0) await triggerTableDuplicateScan('reparse');
     return res.json({
       data: {
         total,

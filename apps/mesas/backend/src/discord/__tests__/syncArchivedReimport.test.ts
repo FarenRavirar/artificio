@@ -44,7 +44,14 @@ const SEPARATE_ID = separateTableSourceId('m1');
 
 // Transação do UPDATE do rascunho (fim do sync): chain genérica, sem falhar.
 function okTransaction() {
-  const trx = { updateTable: vi.fn(() => row(undefined)), insertInto: vi.fn(() => row(undefined)), deleteFrom: vi.fn(() => row(undefined)) };
+  const trx = {
+    updateTable: vi.fn(() => row(undefined)),
+    insertInto: vi.fn(() => row(undefined)),
+    deleteFrom: vi.fn(() => row(undefined)),
+    // Lock por mensagem (selectNoFrom) e lookup refeito dentro da criação: sem mesa concorrente.
+    selectNoFrom: vi.fn(() => row(undefined)),
+    selectFrom: vi.fn(() => row(undefined)),
+  };
   vi.mocked(db.transaction).mockReturnValue({ execute: async (fn: (t: unknown) => Promise<unknown>) => fn(trx) } as never);
   return trx;
 }
@@ -61,6 +68,8 @@ describe('reimportação de mensagem de mesa arquivada', () => {
       .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
       .mockReturnValueOnce(row({ id: 'm1' }))
       .mockReturnValueOnce(row({ id: 'table-archived', title: 'Maldição de Strahd', archived_at: new Date('2026-06-01'), source_id: 'm1' }))
+      // Decisão já gravada para o par mesa x rascunho: nenhuma (o aviso é novo).
+      .mockReturnValueOnce(row(undefined))
       .mockReturnValueOnce(row({ id: 'case-1' }))
       // Status da decisão lido depois do upsert: sem decisão ainda, segue o aviso.
       .mockReturnValueOnce(row({ status: 'candidate' }));
@@ -90,7 +99,9 @@ describe('reimportação de mensagem de mesa arquivada', () => {
     (db.selectFrom as Mock)
       .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
       .mockReturnValueOnce(row({ id: 'm1' }))
-      .mockReturnValueOnce(row({ id: 'table-active', title: 'Maldição de Strahd', archived_at: null, source_id: 'm1' }));
+      .mockReturnValueOnce(row({ id: 'table-active', title: 'Maldição de Strahd', archived_at: null, source_id: 'm1' }))
+      // Sem "Não é duplicata" gravado para o rascunho: a original segue o UPDATE normal.
+      .mockReturnValueOnce(row(undefined));
     (db.transaction as Mock).mockReturnValue({ execute: async () => { throw new Error('transação alcançada'); } });
 
     const error = await syncDiscordDraftToTable('d1').catch((e: unknown) => e);
@@ -108,8 +119,8 @@ describe('reimportação de mensagem de mesa arquivada', () => {
       .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
       .mockReturnValueOnce(row({ id: 'm1' }))
       .mockReturnValueOnce(lookup)
-      .mockReturnValueOnce(row({ id: 'case-1' }))
-      .mockReturnValueOnce(row({ status: 'rejected_duplicate' }));
+      // Decisão gravada num caso do rascunho: vale sem criar caso nem aviso novo.
+      .mockReturnValueOnce(row({ status: 'rejected_duplicate', parse_case_id: 'case-1' }));
     (db.insertInto as Mock).mockImplementation(() => row(undefined));
     const trx = okTransaction();
 
@@ -118,6 +129,7 @@ describe('reimportação de mensagem de mesa arquivada', () => {
     expect(result).toEqual({ tableId: 'table-new', created: true });
     expect(TableRepository.createTableWithRelations).toHaveBeenCalledWith(
       expect.objectContaining({ source_id: SEPARATE_ID, status: 'draft', origin: 'imported' }),
+      expect.anything(),
       expect.anything(),
       expect.anything(),
     );
@@ -132,6 +144,7 @@ describe('reimportação de mensagem de mesa arquivada', () => {
       .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
       .mockReturnValueOnce(row({ id: 'm1' }))
       .mockReturnValueOnce(row({ id: 'table-new', title: 'Maldição de Strahd', archived_at: new Date('2026-06-02'), source_id: SEPARATE_ID }))
+      .mockReturnValueOnce(row(undefined))
       .mockReturnValueOnce(row({ id: 'case-3' }))
       .mockReturnValueOnce(row({ status: 'candidate' }));
     (db.insertInto as Mock).mockImplementation(() => capture.chain);
@@ -168,8 +181,7 @@ describe('reimportação de mensagem de mesa arquivada', () => {
       .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
       .mockReturnValueOnce(row({ id: 'm1' }))
       .mockReturnValueOnce(row({ id: 'table-new', title: 'Maldição de Strahd', archived_at: new Date('2026-06-02'), source_id: SEPARATE_ID }))
-      .mockReturnValueOnce(row({ id: 'case-2' }))
-      .mockReturnValueOnce(row({ status: 'rejected_duplicate' }));
+      .mockReturnValueOnce(row({ status: 'rejected_duplicate', parse_case_id: 'case-2' }));
     (db.insertInto as Mock).mockImplementation(() => capture.chain);
 
     const error = await syncDiscordDraftToTable('d1').catch((e: unknown) => e);
@@ -186,6 +198,7 @@ describe('reimportação de mensagem de mesa arquivada', () => {
       .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
       .mockReturnValueOnce(row({ id: 'm1' }))
       .mockReturnValueOnce(row({ id: 'table-archived', title: 'Maldição de Strahd', archived_at: new Date('2026-06-01'), source_id: 'm1' }))
+      .mockReturnValueOnce(row(undefined))
       .mockReturnValueOnce(row(undefined));
     // Insert do caso falha (chain sem returning): recordParseCase devolve null.
     (db.insertInto as Mock).mockImplementation(() => capture.chain);

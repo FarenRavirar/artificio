@@ -41,6 +41,8 @@ interface Props {
   readonly initialTab?: 'duplicates';
   /** Decisão de duplicata registrada na aba: o pai recarrega o badge da lista. */
   readonly onDuplicateResolved?: () => void;
+  /** Navega para Possíveis duplicatas; a guarda de alterações não salvas roda antes, aqui. */
+  readonly onOpenTableDuplicates?: () => void;
 }
 
 // Mesa vinculada ao draft: detalhe, publicação e elegibilidade do "Copiar anúncio".
@@ -278,7 +280,7 @@ function DraftActions({ draft, h, linked, onBeforeSync, onRefreshImage, refreshi
   );
 }
 
-export function DiscordDraftPreview({ draft, onUpdate, onClose, api, onBeforeSync, adminName, initialTab, onDuplicateResolved }: Props) {
+export function DiscordDraftPreview({ draft, onUpdate, onClose, api, onBeforeSync, adminName, initialTab, onDuplicateResolved, onOpenTableDuplicates }: Props) {
   const { confirm } = useConfirm();
   const h = useDraftForm(draft, api, onUpdate, adminName);
   const setActiveTab = h.setActiveTab;
@@ -313,22 +315,34 @@ export function DiscordDraftPreview({ draft, onUpdate, onClose, api, onBeforeSyn
       h.activeTab === tab ? 'bg-blue-600 text-white' : 'bg-white/5 text-white/60 hover:bg-white/10'
     }`;
 
+  // Guarda de descarte: sem alterações sujas passa direto; com elas, só segue se o admin confirmar.
+  const confirmDiscardIfDirty = useCallback(async () => {
+    if (!h.dirty) return true;
+    return confirm({
+      title: 'Descartar alterações?',
+      message: 'Há alterações não salvas neste draft. Fechar agora descarta o que ainda não foi salvo.',
+      variant: 'warning',
+      confirmText: 'Descartar',
+    });
+  }, [confirm, h.dirty]);
+
   const requestClose = useCallback(async () => {
-    if (h.dirty) {
-      const confirmed = await confirm({
-        title: 'Descartar alterações?',
-        message: 'Há alterações não salvas neste draft. Fechar agora descarta o que ainda não foi salvo.',
-        variant: 'warning',
-        confirmText: 'Descartar',
-      });
-      if (!confirmed) return;
-    }
+    if (!(await confirmDiscardIfDirty())) return;
     onClose();
-  }, [confirm, h.dirty, onClose]);
+  }, [confirmDiscardIfDirty, onClose]);
 
   const requestCloseSafely = useCallback(() => {
     requestClose().catch(() => undefined);
   }, [requestClose]);
+
+  const requestOpenTableDuplicates = useCallback(() => {
+    if (!onOpenTableDuplicates) return;
+    // Sem alterações sujas navega na hora (sem esperar promise de confirmação).
+    if (!h.dirty) { onOpenTableDuplicates(); return; }
+    confirmDiscardIfDirty()
+      .then((confirmed) => { if (confirmed) onOpenTableDuplicates(); })
+      .catch(() => undefined);
+  }, [confirmDiscardIfDirty, h.dirty, onOpenTableDuplicates]);
 
   const handleRefreshImage = useCallback(async () => {
     if (!api.refreshDraftImage) return;
@@ -516,6 +530,7 @@ export function DiscordDraftPreview({ draft, onUpdate, onClose, api, onBeforeSyn
                 listDuplicateCandidates={api.listDuplicateCandidates}
                 resolveDuplicateCandidate={api.resolveDuplicateCandidate}
                 onResolved={onDuplicateResolved}
+                onOpenTableDuplicates={onOpenTableDuplicates ? requestOpenTableDuplicates : undefined}
               />
             )}
           </div>

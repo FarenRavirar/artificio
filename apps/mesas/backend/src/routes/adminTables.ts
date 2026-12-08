@@ -199,7 +199,7 @@ function isReimportArchivedCandidate(candidate: DuplicateCandidate): boolean {
 // acima e este UPDATE); 409 sinaliza "já resolvido" sem criar feedback.
 // Reivindica antes de qualquer efeito: quem perde a corrida recebe 409 com nada aplicado.
 // Feedback entra na mesma transação, para a reversão conseguir apagá-lo pelo id devolvido.
-async function claimCandidateDecision(candidate: DuplicateCandidate, decision: DuplicateDecision, adminUserId: string | null) {
+function claimCandidateDecision(candidate: DuplicateCandidate, decision: DuplicateDecision, adminUserId: string | null) {
   return db.transaction().execute(async (trx) => {
     const row = await trx
       .updateTable('table_duplicate_candidates')
@@ -263,15 +263,17 @@ async function applyReimportDecision(
     .executeTakeFirst();
   if (!target) throw new DraftStateError('Rascunho desta decisão não existe mais.');
 
+  // A decisão vai explícita ao sync (modo e caso decidido): um sync posterior não relê estado para decidir de novo.
   if (decision === 'confirmed_duplicate') {
     await rejectDraftsWithFeedback([target.draft_id], adminUserId, 'duplicate_decision');
   } else if (decision === 'update_existing') {
-    if (target.discord_message_id) await syncDiscordDraftToTable(target.draft_id, { acceptArchivedUpdate: true });
-    else await syncImportDraftToTable(target.draft_id, adminDisplayName, { acceptArchivedUpdate: true });
-  } else if (target.discord_message_id) {
-    await syncDiscordDraftToTable(target.draft_id);
+    const options = { acceptArchivedUpdate: true, reimportDecision: { mode: 'update' as const, parseCaseId } };
+    if (target.discord_message_id) await syncDiscordDraftToTable(target.draft_id, options);
+    else await syncImportDraftToTable(target.draft_id, adminDisplayName, options);
   } else {
-    await syncImportDraftToTable(target.draft_id, adminDisplayName);
+    const options = { reimportDecision: { mode: 'separate' as const, parseCaseId } };
+    if (target.discord_message_id) await syncDiscordDraftToTable(target.draft_id, options);
+    else await syncImportDraftToTable(target.draft_id, adminDisplayName, options);
   }
 }
 

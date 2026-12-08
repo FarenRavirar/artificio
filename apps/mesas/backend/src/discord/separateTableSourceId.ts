@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 // tables.source_id não é único (migration_01) e a arquivada já guarda o id da mensagem; a nova
 // usa um UUID derivado dele (v5-like, determinístico), então não colide e re-sync a encontra.
 export function separateTableSourceId(messageId: string): string {
-  const bytes = crypto.createHash('sha1').update(`mesas:reimport-separate:${messageId}`).digest().subarray(0, 16);
+  const bytes = crypto.createHash('sha256').update(`mesas:reimport-separate:${messageId}`).digest().subarray(0, 16);
   bytes[6] = (bytes[6]! & 0x0f) | 0x50;
   bytes[8] = (bytes[8]! & 0x3f) | 0x80;
   const hex = bytes.toString('hex');

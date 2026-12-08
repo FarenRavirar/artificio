@@ -1,7 +1,7 @@
 {
   "metadata": {
-    "total": 298,
-    "uniqueEndpoints": 273,
+    "total": 300,
+    "uniqueEndpoints": 275,
     "byApp": {
       "accounts-frontend": {
         "total": 8,
@@ -38,15 +38,15 @@
         }
       },
       "mesas-frontend": {
-        "total": 180,
+        "total": 182,
         "byConfidence": {
           "medium": 75,
-          "high": 105
+          "high": 107
         },
         "byPattern": {
           "unknown": 4,
           "template-literal": 69,
-          "service-wrapper": 46,
+          "service-wrapper": 48,
           "literal": 61
         }
       },
@@ -1096,7 +1096,17 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.submitCorrection",
-      "line": 110
+      "line": 114
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/admin/components/ModeracaoSection.tsx",
+      "method": "GET",
+      "endpoint": "/api/v1/admin/discord/drafts/:param/duplicates",
+      "confidence": "high",
+      "pattern": "service-wrapper",
+      "wrapper": "discordSyncApi.listDuplicateCandidates",
+      "line": 89
     },
     {
       "app": "mesas-frontend",
@@ -1117,6 +1127,16 @@
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.listDraftDuplicateCounts",
       "line": 135
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/admin/components/ModeracaoSection.tsx",
+      "method": "PATCH",
+      "endpoint": "/api/v1/admin/discord/duplicate-candidates/:param",
+      "confidence": "high",
+      "pattern": "service-wrapper",
+      "wrapper": "discordSyncApi.resolveDuplicateCandidate",
+      "line": 90
     },
     {
       "app": "mesas-frontend",
@@ -1616,7 +1636,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authGet",
-      "line": 58
+      "line": 60
     },
     {
       "app": "mesas-frontend",
@@ -1626,7 +1646,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authPut",
-      "line": 84
+      "line": 86
     },
     {
       "app": "mesas-frontend",

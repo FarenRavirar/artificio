@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import { sql, type Kysely, type Transaction } from 'kysely';
+import { sql, type ExpressionBuilder, type Kysely, type Transaction } from 'kysely';
 import { db } from '../../db/index.js';
 import type { Database, DiscordDuplicateCandidateStatus } from '../../db/types.js';
 import { requireAdmin } from '../../middleware/auth.js';
@@ -167,7 +167,14 @@ duplicatesRouter.patch('/:id', requireAdmin, async (req: Request, res: Response)
       // Sem linha = o scan apagou/reinsere candidatos a cada gatilho, ou já foi decidido: 409, nada muda.
       const locked = await trx
         .selectFrom('discord_duplicate_candidates')
-        .select(['id', 'parse_case_id', 'candidate_case_id', 'status'])
+        .select((eb) => [
+          'id', 'parse_case_id', 'candidate_case_id', 'status',
+          // Rascunho de cada lado (null se o case não tiver draft): decide o escopo do update abaixo.
+          eb.selectFrom('discord_parse_cases as pa').select('pa.draft_id')
+            .whereRef('pa.id', '=', 'discord_duplicate_candidates.parse_case_id').as('parse_draft_id'),
+          eb.selectFrom('discord_parse_cases as pb').select('pb.draft_id')
+            .whereRef('pb.id', '=', 'discord_duplicate_candidates.candidate_case_id').as('candidate_draft_id'),
+        ])
         .where('id', '=', candidate.id)
         .where('status', '=', 'candidate')
         .forUpdate()
@@ -175,7 +182,14 @@ duplicatesRouter.patch('/:id', requireAdmin, async (req: Request, res: Response)
       if (!locked) return 'stale' as const;
 
       // Os dois sentidos (A-B e B-A) recebem a mesma decisão; senão o scan reinsere o sentido oposto.
+      // Com draft nos dois lados, a decisão vale para todos os pares de cases desses dois rascunhos
+      // (inclusive cases históricos de reparse), não só o case mostrado; sem draft, só o par exato.
       // 0 linhas = o scan apagou/reinsere candidatos a cada gatilho: o id sumiu entre leitura e update.
+      const sameDraftPair = (eb: ExpressionBuilder<Database, 'discord_duplicate_candidates'>, from: string, to: string) =>
+        eb.and([
+          eb('parse_case_id', 'in', eb.selectFrom('discord_parse_cases').select('id').where('draft_id', '=', from)),
+          eb('candidate_case_id', 'in', eb.selectFrom('discord_parse_cases').select('id').where('draft_id', '=', to)),
+        ]);
       const updated = await trx
         .updateTable('discord_duplicate_candidates')
         .set({
@@ -190,6 +204,12 @@ duplicatesRouter.patch('/:id', requireAdmin, async (req: Request, res: Response)
             eb('parse_case_id', '=', locked.candidate_case_id),
             eb('candidate_case_id', '=', locked.parse_case_id),
           ]),
+          ...(locked.parse_draft_id && locked.candidate_draft_id
+            ? [
+                sameDraftPair(eb, locked.parse_draft_id, locked.candidate_draft_id),
+                sameDraftPair(eb, locked.candidate_draft_id, locked.parse_draft_id),
+              ]
+            : []),
         ]))
         .where('status', '=', 'candidate')
         .executeTakeFirst();

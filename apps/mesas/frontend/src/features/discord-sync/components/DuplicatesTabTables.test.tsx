@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { DuplicatesTab } from './DuplicatesTab';
 import { listTableDuplicateCandidates, type TableDuplicateCandidate } from '../../admin/api/tableDuplicatesApi';
@@ -95,5 +95,21 @@ describe('DuplicatesTab: pares com mesa (só leitura)', () => {
     );
     expect(await screen.findByRole('alert')).toHaveTextContent('falha nas mesas');
     expect(screen.queryByText('Nenhum candidato de duplicata encontrado para este draft.')).not.toBeInTheDocument();
+  });
+
+  it('"Decidir em Possíveis duplicatas" chama o callback do pai, sem link que recarregue a página', async () => {
+    listMock.mockResolvedValue([tableCandidate({ table_title: 'Mesa pendente', candidate_draft_id: 'draft-1' })]);
+    const onOpenTableDuplicates = vi.fn();
+    render(
+      <DuplicatesTab
+        draftId="draft-1"
+        listDuplicateCandidates={vi.fn().mockResolvedValue([])}
+        resolveDuplicateCandidate={vi.fn()}
+        onOpenTableDuplicates={onOpenTableDuplicates}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Decidir em Possíveis duplicatas' }));
+    expect(onOpenTableDuplicates).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('link', { name: 'Decidir em Possíveis duplicatas' })).not.toBeInTheDocument();
   });
 });
