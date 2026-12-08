@@ -2605,7 +2605,7 @@
       "method": "USE",
       "path": "/",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 165,
+      "line": 166,
       "confidence": "high",
       "kind": "mount"
     },
@@ -2614,7 +2614,7 @@
       "method": "USE",
       "path": "/api/v1",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 163,
+      "line": 164,
       "confidence": "high",
       "kind": "mount"
     },
@@ -2623,16 +2623,7 @@
       "method": "USE",
       "path": "/api/v1/admin",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 127,
-      "confidence": "high",
-      "kind": "mount"
-    },
-    {
-      "app": "mesas",
-      "method": "USE",
-      "path": "/api/v1/admin",
-      "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 147,
+      "line": 128,
       "confidence": "high",
       "kind": "mount"
     },
@@ -2659,7 +2650,7 @@
       "method": "USE",
       "path": "/api/v1/admin",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 152,
+      "line": 150,
       "confidence": "high",
       "kind": "mount"
     },
@@ -2687,6 +2678,15 @@
       "path": "/api/v1/admin",
       "sourceFile": "apps/mesas/backend/src/server.ts",
       "line": 155,
+      "confidence": "high",
+      "kind": "mount"
+    },
+    {
+      "app": "mesas",
+      "method": "USE",
+      "path": "/api/v1/admin",
+      "sourceFile": "apps/mesas/backend/src/server.ts",
+      "line": 156,
       "confidence": "high",
       "kind": "mount"
     },
@@ -2749,7 +2749,7 @@
       "method": "USE",
       "path": "/api/v1/admin/discord",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 150,
+      "line": 151,
       "confidence": "high",
       "kind": "mount"
     },
@@ -3343,7 +3343,7 @@
       "method": "USE",
       "path": "/api/v1/admin/import",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 151,
+      "line": 152,
       "confidence": "high",
       "kind": "mount"
     },
@@ -3487,7 +3487,7 @@
       "method": "USE",
       "path": "/api/v1/admin/setting-suggestions",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 159,
+      "line": 160,
       "confidence": "high",
       "kind": "mount"
     },
@@ -3577,7 +3577,7 @@
       "method": "PATCH",
       "path": "/api/v1/admin/table-duplicate-candidates/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 440,
+      "line": 441,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3586,7 +3586,7 @@
       "method": "GET",
       "path": "/api/v1/admin/tables",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 586,
+      "line": 587,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3595,7 +3595,7 @@
       "method": "DELETE",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 638,
+      "line": 639,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3604,7 +3604,7 @@
       "method": "GET",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 613,
+      "line": 614,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3613,7 +3613,7 @@
       "method": "PUT",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 526,
+      "line": 527,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3685,7 +3685,7 @@
       "method": "USE",
       "path": "/api/v1/auth",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 121,
+      "line": 122,
       "confidence": "high",
       "kind": "mount"
     },
@@ -3730,7 +3730,7 @@
       "method": "USE",
       "path": "/api/v1/changelog",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 162,
+      "line": 163,
       "confidence": "high",
       "kind": "mount"
     },
@@ -3748,7 +3748,7 @@
       "method": "USE",
       "path": "/api/v1/client-errors",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 96,
+      "line": 97,
       "confidence": "high",
       "kind": "mount"
     },
@@ -3766,7 +3766,7 @@
       "method": "USE",
       "path": "/api/v1/communication-platforms",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 161,
+      "line": 162,
       "confidence": "high",
       "kind": "mount"
     },
@@ -3811,7 +3811,7 @@
       "method": "USE",
       "path": "/api/v1/community",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 146,
+      "line": 147,
       "confidence": "high",
       "kind": "mount"
     },
@@ -3856,7 +3856,7 @@
       "method": "USE",
       "path": "/api/v1/community/conversation",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 143,
+      "line": 144,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4072,16 +4072,7 @@
       "method": "USE",
       "path": "/api/v1/dev-feedback",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 133,
-      "confidence": "high",
-      "kind": "mount"
-    },
-    {
-      "app": "mesas",
-      "method": "USE",
-      "path": "/api/v1/gm",
-      "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 156,
+      "line": 134,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4091,6 +4082,15 @@
       "path": "/api/v1/gm",
       "sourceFile": "apps/mesas/backend/src/server.ts",
       "line": 157,
+      "confidence": "high",
+      "kind": "mount"
+    },
+    {
+      "app": "mesas",
+      "method": "USE",
+      "path": "/api/v1/gm",
+      "sourceFile": "apps/mesas/backend/src/server.ts",
+      "line": 158,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4270,7 +4270,7 @@
       "method": "GET",
       "path": "/api/v1/health",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 102,
+      "line": 103,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -4288,7 +4288,7 @@
       "method": "USE",
       "path": "/api/v1/me",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 124,
+      "line": 125,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4315,7 +4315,7 @@
       "method": "USE",
       "path": "/api/v1/profile",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 125,
+      "line": 126,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4324,7 +4324,7 @@
       "method": "USE",
       "path": "/api/v1/profile",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 126,
+      "line": 127,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4468,7 +4468,7 @@
       "method": "USE",
       "path": "/api/v1/scenario-suggestions",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 132,
+      "line": 133,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4495,7 +4495,7 @@
       "method": "USE",
       "path": "/api/v1/scenarios",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 130,
+      "line": 131,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4540,7 +4540,7 @@
       "method": "USE",
       "path": "/api/v1/settings",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 158,
+      "line": 159,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4567,7 +4567,7 @@
       "method": "USE",
       "path": "/api/v1/system-suggestions",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 131,
+      "line": 132,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4594,7 +4594,7 @@
       "method": "USE",
       "path": "/api/v1/systems",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 129,
+      "line": 130,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4648,7 +4648,7 @@
       "method": "USE",
       "path": "/api/v1/tables",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 128,
+      "line": 129,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4765,7 +4765,7 @@
       "method": "USE",
       "path": "/api/v1/vtt-platforms",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 160,
+      "line": 161,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4819,7 +4819,7 @@
       "method": "USE",
       "path": "/auth",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 122,
+      "line": 123,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4828,7 +4828,7 @@
       "method": "USE",
       "path": "/auth",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 123,
+      "line": 124,
       "confidence": "high",
       "kind": "mount"
     },
@@ -4900,7 +4900,7 @@
       "method": "USE",
       "path": "/og",
       "sourceFile": "apps/mesas/backend/src/server.ts",
-      "line": 164,
+      "line": 165,
       "confidence": "high",
       "kind": "mount"
     },

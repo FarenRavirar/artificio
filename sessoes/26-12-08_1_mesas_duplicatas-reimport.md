@@ -1,7 +1,7 @@
 # 26-12-08_1 — mesas: duplicatas não identificadas na importação e reimportação de mesa arquivada
 
-**Módulo:** mesas · **Referência:** PR #357 (base `dev`)
-**Estado:** revisões aplicadas até a rodada 6 · beta e produção não verificados (ver §NÃO verificado / limites) · aguarda auditoria por outro agente
+**Módulo:** mesas · **Referências:** PR #357 (rodadas 1 a 6) e PR #358 (repostagens alteradas, base `dev`)
+**Estado:** revisões aplicadas até a rodada 6 e correções de repostagem (§Smoke no beta e correções da PR #358) · smoke de beta feito antes dessas correções, não repetido · produção não verificada (ver §NÃO verificado / limites) · aguarda auditoria por outro agente
 **Para auditar:** este documento é o único contexto. Cada afirmação traz a medição que a sustenta e o comando para repeti-la. Onde não houve medição, está escrito "não medido".
 
 ## Pedido original do mantenedor
@@ -69,15 +69,15 @@ SELECT source_id, count(*) FROM tables WHERE source_id IS NOT NULL GROUP BY 1 HA
 ### Causa 4 — pontuação abaixo do limiar 0.75
 
 - Fórmula antes da correção: `score = título*0.52 + descrição*0.36`, +0.08 se mesmo sistema. `textSimilarity` devolve 0 se qualquer texto for vazio: título igual com descrição vazia dava no máximo 0.60.
-- Estado atual (`scoreTableDuplicate`, `services/tableDuplicateDetection.ts`, ~linhas 91–118): a mesma base, mais três regras. Mesma `source_url` vira `max(score + 0.30, 0.75)`. Título igual após artigo e GM em comum (`sameTitleAndGm`) vira piso 0.75. Série numerada vira teto 0.74, salvo mesma `source_url` entre duas mesas. Com isso, título igual com descrição vazia só passa do 0.60 se houver GM em comum; sem GM em comum continua no máximo 0.60. Os valores medidos abaixo são de antes da correção e não foram remedidos.
+- Estado atual (`scoreTableDuplicate`, `services/tableDuplicateDetection.ts`, ~linha 156; pisos em `sameGmSimilarDescription` ~117 e `sameGmTitleTypo` ~140): a mesma base, mais regras de piso e de teto. Mesma `source_url` vira `max(score + 0.30, 0.75)`. Título igual após artigo e GM em comum (`sameTitleAndGm`) vira piso 0.75. Mesmo mestre com descrição quase igual ou com título com erro de digitação vira piso 0.75 (`84650d9`, ver §Smoke no beta). Série numerada vira teto 0.74, salvo mesma `source_url` entre duas mesas; o teto vem depois dos pisos, então série não chega a 0.75. Com isso, título igual com descrição vazia só passa do 0.60 se houver GM em comum. Os valores medidos abaixo são de antes de todas essas correções e não foram remedidos.
 - Prefixo "A " no título derruba a similaridade de título (ex.: "A maldição de Strahd" x "Maldição de Strahd").
-- Medido (prod): Maldição de Strahd 3a6690be x 46a880a2 (visível, sem GM) = 0.6075, não persistido. Maldição de Strahd 3a6690be x 3f620546 (arquivada) = 0.7479, não persistido (0.0021 abaixo do limiar).
+- Medido (prod): Maldição de Strahd 3a6690be x 46a880a2 (visível, sem GM) = 0.6075, não persistido. Maldição de Strahd 3a6690be x 3f620546 (arquivada) = 0.7479, não persistido (0.0021 abaixo do limiar). Medido antes das correções; não remedido.
 - Medido (prod): "O Pântano dos Afogados" c32220b5 x "Contos da Vigília" f0e2686d = 0.6188 (duvidoso, não tratado).
 
 ### Causa 5 — séries numeradas viraram falso positivo
 
 - Medido (prod): "Noites em Boston (Mesa 1)" x "(Mesa 2)" = 0.9167, persistido. "Idade das Trevas Mesa 1 x Mesa 2" = 0.9333, persistido. São sessões distintas.
-- Após a correção (`isNumberedSeries`, cap 0.74 quando o título difere só no número): Boston cai para 0.74 e não entra.
+- Após a correção (`isNumberedSeries`, cap 0.74 quando o título difere só pelo marcador de série: número, romano, ou letra final nos dois títulos com mesmo início): Boston cai para 0.74 e não entra. Medido antes de `6d5e4d5`; não remedido.
 
 ### Causa 6 — rascunho x rascunho não era comparado
 
@@ -127,9 +127,36 @@ SELECT count(*) FROM discord_import_table_drafts d WHERE NOT EXISTS (SELECT 1 FR
 - `tables` por status e arquivamento: draft f=3; active f=68; active t=221; cancelled f=4 e t=1; ended f=1; full 0.
 - Repetir: `SELECT status, count(*) FROM table_duplicate_candidates GROUP BY 1;` e a consulta de `tables` da Causa 1.
 
+## Smoke no beta e correções da PR #358
+
+Smoke no beta com repostagens alteradas. Relato do mantenedor nesta sessão; comando e consulta não citados, e o smoke não foi repetido depois das correções.
+
+- Pegas antes das correções (valores relatados): texto reescrito 94%; título reescrito 87%; vagas 83%; emoji ou sufixo 79%; outro nome de mestre 75%.
+- Escapavam: mesmo texto com título novo; título com erro de digitação.
+- Controles com mesa diferente: não marcados.
+
+Correções (`84650d9` e `6d5e4d5`; código conferido com `git show`):
+
+- Mesa não publicada (`status = 'draft'`, mesa sincronizada) é alvo do scan e da pré-seleção SQL. Antes, o scan lia só `active`, `full` e arquivadas.
+- Mesmo mestre e descrição quase igual: piso 0.75 quando o corpo (sem a linha de título) tem 40+ caracteres nos dois lados e similaridade >= 0,9. Texto curto e genérico ("Vagas: 4. Gratuita.") não conta.
+- Mesmo mestre e erro de digitação no título: mesma quantidade de palavras, de 1 a 2 palavras diferentes, cada uma igual ou a uma letra de distância. Só palavras de 4+ letras, só letras. Piso 0.75. Série (1/2, I/II, A/B) não entra: o teto de série vem depois.
+- Pré-seleção: par com chave de mestre em comum entra mesmo com título pouco parecido (`gm_keys`). Divulgador (`publisher_role = 'announcer'`) conta só pelo `actual_gm_name`.
+- Exclusão da própria mesa: o rascunho guarda a mensagem de origem em `discord_message_id` (Discord) ou `import_message_id` (inbox). A mesa criada dessa mensagem (sincronizada, `source_id` = id da mensagem; ou separada, `source_id` derivado) não vira candidata contra o próprio rascunho. Sem isso, a mesa sincronizada em `draft` casaria consigo mesma.
+- Série: marcador romano (I, II) conta. Letra final (A, B) conta só como último token nos dois títulos, com mesmo início. "Dungeons e Dragons" não é série.
+- Campos nulos do DiscordChatExporter (`channel.topic`, `categoryId`, `category`, `iconUrl`) são aceitos (`nullish`). Teste de adapter.
+- Parser: rótulo de sistema não absorve a linha seguinte (`singleLine`). Os demais rótulos mantêm a continuação, de propósito. Leitura de produção: 27 de 4957 mensagens mudam, só nos campos de sistema.
+- Painel: mesa não publicada aparece com selo e sem link público (`table_status` e `candidate_table_status` no GET `/admin/tables/duplicates`; `TableDuplicatesPanel.tsx`).
+- Mesmo PR, fora de mesas: hook `git-fora-de-subagente` (`.claude/hooks`, `.claude/settings.json`) e config de agentes em `.opencode/agents`. Não revisados aqui.
+
+Medição: leitura de produção (relatada no corpo da PR) achou 3 candidatos novos. Medido antes do ajuste de série; não remedido.
+
+Validação da PR #358: não rodada nesta edição (pedido do mantenedor: sem testes). Testes tocados: `tableDuplicateDetection.test.ts`, `parseDiscordAnnouncement.test.ts`, `chatExporterAdapter.test.ts`, `TableDuplicatesPanel.test.tsx`, `DuplicatesTabTables.test.tsx`, `git-fora-de-subagente.test.js`. Resultado não medido nesta edição.
+
+Decisões técnicas do agente, não confirmadas pelo mantenedor: limiar de 40 caracteres e similaridade 0,9; 4 letras mínimas e 1 a 2 palavras no erro de digitação; letra solta só no fim; corte de linha só para rótulos de sistema.
+
 ## O que mudou, por commit
 
-Commits da trilha, em ordem de criação: `db78927`, `eebf7f0`, `400d902`; as rodadas 2 a 6 estão nos commits seguintes, até `f6cedd9` (rodada 6). Números de cada um: `git show --stat <sha>`.
+Commits da trilha, em ordem de criação: `db78927`, `eebf7f0`, `400d902`; as rodadas 2 a 6 estão nos commits seguintes, até `f6cedd9` (rodada 6). Depois: `84650d9` e `6d5e4d5` (PR #358, ver §Smoke no beta e correções da PR #358). Números de cada um: `git show --stat <sha>`.
 
 ### `db78927` — tratar reimportação de mesa arquivada e duplicatas por título+GM (41 arquivos)
 
@@ -289,7 +316,7 @@ Fontes: CodeRabbit (16 achados), Codex (2, duplicados de achados do CodeRabbit) 
 
 ## Validação registrada
 
-Estado atual, rodada de revisão 6 (relatórios dos agentes que rodaram os comandos; não remedido na edição deste documento):
+Última medição registrada, rodada de revisão 6, anterior à PR #358 (relatórios dos agentes que rodaram os comandos; não remedido na edição deste documento):
 - Backend: `tsc --noEmit` limpo; `eslint` limpo; `vitest run` 1419 passed, 1 skipped (já existente).
 - Frontend: não alterado na rodada 6. Última medição (rodada 5): typecheck exit 0; `eslint` exit 0; `vitest run` 1311 passed.
 - `pnpm run verify:api`: última medição (rodada 5) exit 0 (0 breaking; mesas: 1 mudança non-breaking). Não repetido na rodada 6.
@@ -328,11 +355,13 @@ Medições de comportamento antes/depois, pelo módulo real sobre o dump de prod
 - Não medido: se a cron de auto-arquivamento roda em produção; quem arquivou as 218 mesas com `archived_by` NULL.
 - Capa de rascunho em `ready` que caia entre o upload e a finalização não é limpa por job: o job de órfãos só atende rascunhos `synced` com handle não usado. Não medido se acontece em produção.
 - `expected_kind` não aparece no OpenAPI: o gerador não descreve o corpo do PATCH. O contrato vale só no código (`duplicateDecisionSchema`).
+- Telas das correções da PR #358 (painel com mesa não publicada, selo, aviso de "Não é duplicata") não conferidas no navegador.
+- Smoke no beta não repetido depois de `84650d9` e `6d5e4d5`. Os 3 candidatos novos da leitura de produção não foram listados nem conferidos nesta edição.
 
 ## Roteiro de auditoria (tentar refutar)
 
 1. **Regra título+GM.** Maldição de Strahd 3a6690be x 3f620546 (0.7479, arquivada, sem GM em comum) não entra. Pedir ao mantenedor (ou ao registro) a resposta sobre a regra. Refutar: existe duplicata real com título igual e GM ausente que a regra deixa passar?
-2. **Guarda de série.** Confirmar que "Noites em Boston" Mesa 1 x Mesa 2 cai para 0.74 e que a guarda não derruba duplicata real com número no título (ex.: "Parte 1" x "Parte 1" de outra mesa).
+2. **Guarda de série.** Confirmar que "Noites em Boston" Mesa 1 x Mesa 2 cai para 0.74 e que a guarda não derruba duplicata real com número no título (ex.: "Parte 1" x "Parte 1" de outra mesa). Incluir romano e letra final: "Parte I" x "Parte II" e "Turma A" x "Turma B" devem ficar em 0.74.
 3. **Arquivada x arquivada fora.** Confirmar no código que o par de duas arquivadas não entra em nenhuma lista. Refutar: há caso real em que as duas arquivadas são a mesma mesa importada duas vezes e isso precisa aparecer?
 4. **Locks.** Três locks: scan (`lockTableDuplicateScan`, usado também por `parseRetrieval.ts` e pelas decisões em `duplicates.ts`); claim de reimportação (`mesas:reimport-claim:<draft>:<mesa>`, tomado no claim do PATCH, na escrita da mesa e na devolução de claim preso); e criação de mesa por mensagem (`syncHelpers.ts`, chave `mesas:table-sync:` + sourceId, INSERT via `createTableWithRelations(..., trx)`). Refutar: a criação ou a escrita da mesa abrir outra conexão dentro do lock (pool travado), ou um caminho tomar os locks em ordem inversa (deadlock). Procurar query do scan ou das decisões fora da transação (`trx`).
 5. **Single-flight e gatilhos.** Confirmar que nenhum gatilho se perde: gatilho durante scan marca rerun (encadeado em `runScanUntilIdle`, `services/duplicateScanTrigger.ts`), e o último scan vê as escritas de quem esperou. Confirmar que todo caminho que tira rascunho do conjunto do scan (descarte em import, reparse, inbox) dispara scan.
@@ -346,6 +375,7 @@ Medições de comportamento antes/depois, pelo módulo real sobre o dump de prod
 13. **Medição de latência.** A forma do CTE medida (104 ms) não é o `SELECT *` exato do código. Refutar: o SQL do código tem o mesmo plano.
 14. **Dump de produção.** O agente mediu antes/depois com o módulo real sobre o dump de 289 mesas ativas (rodada 1). Refazer a comparação a partir do banco (não de réplica do score), com o código da rodada 2, e ver se entram/saem os mesmos pares.
 15. **Chave de mestre do divulgador.** Refutar: um divulgador com `actual_gm_name` diferente de outro mestre passa como duplicata, ou um mestre real fica de fora porque o nome do mestre está só em `master_display_name`.
+16. **Piso de erro de digitação e de descrição.** Refutar: mesmo mestre, títulos de 4+ letras a uma letra de distância, ou corpo de 40+ caracteres com similaridade >= 0,9, e as mesas são sessões distintas (ex.: anúncios genéricos e curtos, ou séries com nome de palavra longa).
 
 Comandos de repetição (todos SELECT, em transação read-only, sem segredo na linha de comando):
 ```sql

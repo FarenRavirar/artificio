@@ -74,4 +74,12 @@ describe('TableDuplicatesPanel — mesa não publicada', () => {
     expect(screen.getByText('Mesa rascunho').closest('a')).toHaveAttribute('href', '/mesas/mesa-rascunho');
     expect(screen.queryByText('não publicada')).toBeNull();
   });
+
+  it('mostra o status em português, sem o valor cru em inglês', async () => {
+    listMock.mockResolvedValue([candidate({})]);
+    render(<TableDuplicatesPanel />);
+
+    await waitFor(() => expect(screen.getByText('Aguardando revisão')).toBeInTheDocument());
+    expect(screen.queryByText('candidate')).toBeNull();
+  });
 });

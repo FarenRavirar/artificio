@@ -8,6 +8,7 @@ import {
   type TableDuplicateCandidate,
   type TableDuplicateDecision,
 } from '../api/tableDuplicatesApi';
+import { tableDuplicateStatusLabel } from '../utils/tableDuplicateStatus';
 
 function readDraftTitle(candidate: TableDuplicateCandidate): string {
   const payload = candidate.candidate_draft_payload ?? candidate.candidate_draft_parsed_payload;
@@ -137,7 +138,7 @@ export function TableDuplicatesPanel() {
                   )}
                 </div>
               </div>
-              <span className="text-xs text-white/50">{candidate.status}</span>
+              <span className="text-xs text-white/50">{tableDuplicateStatusLabel[candidate.status]}</span>
             </div>
 
             {candidate.status === 'candidate' && (
