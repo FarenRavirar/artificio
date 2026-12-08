@@ -1,6 +1,7 @@
 import { sql, type Kysely, type Transaction } from 'kysely';
 import { db } from '../db/index.js';
 import type { Database } from '../db/types.js';
+import { mapSequentially } from '../utils/mapSequentially.js';
 import { normalizeDraftPayload } from '../discord/syncHelpers.js';
 import { separateTableSourceId } from '../discord/separateTableSourceId.js';
 
@@ -460,24 +461,18 @@ export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: numb
     // Id preservado: o upsert só atualiza linha status='candidate' (decisão nunca é tocada) e o DELETE
     // remove só o que saiu do conjunto. Assim um PATCH do admin não cai em 409 por troca de id a cada scan.
     // Lotes sequenciais: o INSERT de cada lote é um statement próprio dentro da mesma transação.
-    const keptTableIds: string[] = [];
-    for (const batch of chunkRows(tableCandidates)) {
-      const rows = await trx.insertInto('table_duplicate_candidates').values(batch)
-        .onConflict((oc) => oc.columns(['table_id', 'candidate_table_id']).where('candidate_table_id', 'is not', null)
-          .doUpdateSet((eb) => ({ score: eb.ref('excluded.score'), signals_json: eb.ref('excluded.signals_json'), updated_at: new Date() }))
-          .where('table_duplicate_candidates.status', '=', 'candidate'))
-        .returning('id').execute();
-      keptTableIds.push(...rows.map((row) => row.id));
-    }
-    for (const batch of chunkRows(draftCandidates)) {
-      const rows = await trx.insertInto('table_duplicate_candidates').values(batch)
-        .onConflict((oc) => oc.columns(['table_id', 'candidate_parse_case_id']).where('candidate_parse_case_id', 'is not', null)
-          .doUpdateSet((eb) => ({ score: eb.ref('excluded.score'), signals_json: eb.ref('excluded.signals_json'), updated_at: new Date() }))
-          // Linha de reimportação de mesa arquivada (kind) tem dono próprio: o scan não a reescreve nem apaga.
-          .where(sql<boolean>`table_duplicate_candidates.status = 'candidate' and coalesce(table_duplicate_candidates.signals_json->>'kind', '') <> 'reimport_archived'`))
-        .returning('id').execute();
-      keptTableIds.push(...rows.map((row) => row.id));
-    }
+    const tableBatchRows = await mapSequentially(chunkRows(tableCandidates), (batch) => trx.insertInto('table_duplicate_candidates').values(batch)
+      .onConflict((oc) => oc.columns(['table_id', 'candidate_table_id']).where('candidate_table_id', 'is not', null)
+        .doUpdateSet((eb) => ({ score: eb.ref('excluded.score'), signals_json: eb.ref('excluded.signals_json'), updated_at: new Date() }))
+        .where('table_duplicate_candidates.status', '=', 'candidate'))
+      .returning('id').execute());
+    const draftBatchRows = await mapSequentially(chunkRows(draftCandidates), (batch) => trx.insertInto('table_duplicate_candidates').values(batch)
+      .onConflict((oc) => oc.columns(['table_id', 'candidate_parse_case_id']).where('candidate_parse_case_id', 'is not', null)
+        .doUpdateSet((eb) => ({ score: eb.ref('excluded.score'), signals_json: eb.ref('excluded.signals_json'), updated_at: new Date() }))
+        // Linha de reimportação de mesa arquivada (kind) tem dono próprio: o scan não a reescreve nem apaga.
+        .where(sql<boolean>`table_duplicate_candidates.status = 'candidate' and coalesce(table_duplicate_candidates.signals_json->>'kind', '') <> 'reimport_archived'`))
+      .returning('id').execute());
+    const keptTableIds: string[] = [...tableBatchRows, ...draftBatchRows].flat().map((row) => row.id);
     // Reimportação de arquivada (kind) só sai com o rascunho: enquanto ele está na fila, o scan não a apaga
     // (o scan não a regenera). Rascunho que saiu da fila tem a linha removida aqui, como qualquer candidato velho.
     let staleTableRows = trx.deleteFrom('table_duplicate_candidates')
@@ -489,15 +484,12 @@ export async function scanTableDuplicateCandidates(): Promise<{ tablePairs: numb
 
     // Só mexe no que este scan gerou (source=draft_scan). Linha com evidência de hash exato do parser
     // (parser_exact) não é sobrescrita; some só quando um dos rascunhos sai da fila.
-    const keptPairIds: string[] = [];
-    for (const batch of chunkRows(draftPairs)) {
-      const rows = await trx.insertInto('discord_duplicate_candidates').values(batch)
-        .onConflict((oc) => oc.columns(['parse_case_id', 'candidate_case_id'])
-          .doUpdateSet((eb) => ({ score: eb.ref('excluded.score'), signals_json: eb.ref('excluded.signals_json'), updated_at: new Date() }))
-          .where(sql<boolean>`discord_duplicate_candidates.status = 'candidate' and discord_duplicate_candidates.signals_json->>'source' = 'draft_scan' and not ${PARSER_EXACT_EVIDENCE}`))
-        .returning('id').execute();
-      keptPairIds.push(...rows.map((row) => row.id));
-    }
+    const pairBatchRows = await mapSequentially(chunkRows(draftPairs), (batch) => trx.insertInto('discord_duplicate_candidates').values(batch)
+      .onConflict((oc) => oc.columns(['parse_case_id', 'candidate_case_id'])
+        .doUpdateSet((eb) => ({ score: eb.ref('excluded.score'), signals_json: eb.ref('excluded.signals_json'), updated_at: new Date() }))
+        .where(sql<boolean>`discord_duplicate_candidates.status = 'candidate' and discord_duplicate_candidates.signals_json->>'source' = 'draft_scan' and not ${PARSER_EXACT_EVIDENCE}`))
+      .returning('id').execute());
+    const keptPairIds: string[] = pairBatchRows.flat().map((row) => row.id);
     let stalePairRows = trx.deleteFrom('discord_duplicate_candidates')
       .where('status', '=', 'candidate')
       .where(sql<boolean>`signals_json->>'source' = 'draft_scan' and not (${PARSER_EXACT_EVIDENCE} and ${DISCORD_PAIR_BOTH_IN_QUEUE})`);

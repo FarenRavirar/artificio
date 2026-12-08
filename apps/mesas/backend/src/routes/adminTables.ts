@@ -395,6 +395,46 @@ function isDecisionValidationError(error: unknown): error is Error {
   return error instanceof DraftStateError || error instanceof DiscordDraftSyncValidationError || error instanceof DraftSyncValidationError;
 }
 
+// Pré-checagens antes do claim: kind que o admin viu ainda vale, e rascunho ainda está na fila.
+// Devolve a resposta de erro, ou null quando a decisão pode seguir.
+async function precheckCandidate(
+  existing: DuplicateCandidate,
+  expectedKind: 'reimport_archived' | null | undefined,
+): Promise<{ status: number; error: string } | null> {
+  // O admin decidiu sobre outro tipo de candidato (o sync pode ter trocado o kind): não aplica nada.
+  if (expectedKind !== undefined && expectedKind !== currentCandidateKind(existing)) {
+    return { status: 409, error: 'O tipo deste candidato mudou desde que foi aberto. Atualize a lista.' };
+  }
+  // Rascunho que saiu da fila: a lista já não mostra o candidato; decidir daria 422 no efeito.
+  if (existing.status === 'candidate' && existing.candidate_parse_case_id && !(await isParseCaseDraftInQueue(existing.candidate_parse_case_id))) {
+    return { status: 409, error: 'Rascunho desta duplicata já saiu da fila.' };
+  }
+  return null;
+}
+
+// Efeito da decisão sobre o rascunho (só reimportação de mesa arquivada). Se o efeito falha, libera o claim e
+// devolve a mensagem de validação (422); outras falhas propagam (500). Devolve null quando o efeito foi aplicado.
+async function applyCandidateEffect(
+  existing: DuplicateCandidate,
+  decision: DuplicateDecision,
+  feedbackId: string | null,
+  adminUserId: string | null,
+  adminName: string | undefined,
+): Promise<string | null> {
+  const parseCaseId = existing.candidate_parse_case_id;
+  if (!parseCaseId || !isReimportArchivedCandidate(existing)) return null;
+  let draftId: string;
+  try {
+    draftId = await applyReimportDecision(parseCaseId, decision, adminUserId, adminName, existing.table_id);
+  } catch (error: unknown) {
+    await releaseCandidateDecision(existing, decision, feedbackId);
+    if (isDecisionValidationError(error)) return error.message;
+    throw error;
+  }
+  await rejectSiblingReimportCandidates(existing.table_id, draftId, existing.id);
+  return null;
+}
+
 router.patch('/table-duplicate-candidates/:id', authMiddleware, async (req: Request, res: Response) => {
   if (!requireAdminRole(req, res)) return;
   const parsed = duplicateDecisionSchema.safeParse(req.body);
@@ -407,14 +447,8 @@ router.patch('/table-duplicate-candidates/:id', authMiddleware, async (req: Requ
       .where('id', '=', req.params.id)
       .executeTakeFirst();
     if (!existing) return res.status(404).json({ error: 'Candidato de duplicata não encontrado.' });
-    // O admin decidiu sobre outro tipo de candidato (o sync pode ter trocado o kind): não aplica nada.
-    if (parsed.data.expected_kind !== undefined && parsed.data.expected_kind !== currentCandidateKind(existing)) {
-      return res.status(409).json({ error: 'O tipo deste candidato mudou desde que foi aberto. Atualize a lista.' });
-    }
-    // Rascunho que saiu da fila: a lista já não mostra o candidato; decidir daria 422 no efeito.
-    if (existing.status === 'candidate' && existing.candidate_parse_case_id && !(await isParseCaseDraftInQueue(existing.candidate_parse_case_id))) {
-      return res.status(409).json({ error: 'Rascunho desta duplicata já saiu da fila.' });
-    }
+    const precheck = await precheckCandidate(existing, parsed.data.expected_kind);
+    if (precheck) return res.status(precheck.status).json({ error: precheck.error });
 
     const decision = parsed.data.status;
     const adminUserId = req.user?.userId ?? null;
@@ -424,18 +458,8 @@ router.patch('/table-duplicate-candidates/:id', authMiddleware, async (req: Requ
     }
     if (!claim) return res.status(409).json({ error: 'Candidato já foi resolvido.' });
 
-    const parseCaseId = existing.candidate_parse_case_id;
-    if (parseCaseId && isReimportArchivedCandidate(existing)) {
-      let draftId: string;
-      try {
-        draftId = await applyReimportDecision(parseCaseId, decision, adminUserId, req.user?.name, existing.table_id);
-      } catch (error: unknown) {
-        await releaseCandidateDecision(existing, decision, claim.feedbackId);
-        if (isDecisionValidationError(error)) return res.status(422).json({ error: error.message });
-        throw error;
-      }
-      await rejectSiblingReimportCandidates(existing.table_id, draftId, existing.id);
-    }
+    const effectError = await applyCandidateEffect(existing, decision, claim.feedbackId, adminUserId, req.user?.name);
+    if (effectError) return res.status(422).json({ error: effectError });
 
     await triggerTableDuplicateScan('table-duplicate-decision');
     return res.json({ data: { ...claim.row, score: Number(claim.row.score) } });

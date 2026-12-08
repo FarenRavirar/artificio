@@ -2857,7 +2857,7 @@
       "method": "GET",
       "path": "/api/v1/admin/discord/drafts",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 49,
+      "line": 50,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2893,7 +2893,7 @@
       "method": "GET",
       "path": "/api/v1/admin/discord/drafts/:id",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 86,
+      "line": 87,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2902,7 +2902,7 @@
       "method": "PATCH",
       "path": "/api/v1/admin/discord/drafts/:id",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 313,
+      "line": 315,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2911,7 +2911,7 @@
       "method": "POST",
       "path": "/api/v1/admin/discord/drafts/:id/audit-completeness",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 178,
+      "line": 179,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2920,7 +2920,7 @@
       "method": "POST",
       "path": "/api/v1/admin/discord/drafts/:id/audit-field/:field",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 194,
+      "line": 195,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2938,7 +2938,7 @@
       "method": "POST",
       "path": "/api/v1/admin/discord/drafts/:id/refresh-image",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 337,
+      "line": 339,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2947,7 +2947,7 @@
       "method": "POST",
       "path": "/api/v1/admin/discord/drafts/:id/reparse",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 353,
+      "line": 355,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2956,7 +2956,7 @@
       "method": "POST",
       "path": "/api/v1/admin/discord/drafts/:id/restore",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 435,
+      "line": 437,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2974,7 +2974,7 @@
       "method": "PATCH",
       "path": "/api/v1/admin/discord/drafts/batch",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 209,
+      "line": 210,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2992,7 +2992,7 @@
       "method": "DELETE",
       "path": "/api/v1/admin/discord/drafts/rejected",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 249,
+      "line": 250,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3577,7 +3577,7 @@
       "method": "PATCH",
       "path": "/api/v1/admin/table-duplicate-candidates/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 398,
+      "line": 438,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3586,7 +3586,7 @@
       "method": "GET",
       "path": "/api/v1/admin/tables",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 560,
+      "line": 584,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3595,7 +3595,7 @@
       "method": "DELETE",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 612,
+      "line": 636,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3604,7 +3604,7 @@
       "method": "GET",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 587,
+      "line": 611,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3613,7 +3613,7 @@
       "method": "PUT",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 500,
+      "line": 524,
       "confidence": "high",
       "kind": "express-route"
     },

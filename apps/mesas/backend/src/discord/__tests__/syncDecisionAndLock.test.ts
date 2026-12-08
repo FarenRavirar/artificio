@@ -1,6 +1,19 @@
 import type { Mock } from 'vitest';
 
-vi.mock('../../db', () => ({ db: { selectFrom: vi.fn(), updateTable: vi.fn(), insertInto: vi.fn(), transaction: vi.fn() } }));
+// getExecutor: isCoverAssetInUse executa SQL cru (sql`...`.execute(db)); o executor devolve "capa sem outro uso".
+vi.mock('../../db', () => ({
+  db: {
+    selectFrom: vi.fn(),
+    updateTable: vi.fn(),
+    insertInto: vi.fn(),
+    transaction: vi.fn(),
+    getExecutor: vi.fn(() => ({
+      transformQuery: (node: unknown) => node,
+      compileQuery: () => ({ sql: '', parameters: [] }),
+      executeQuery: vi.fn(async () => ({ rows: [{ in_use: false }] })),
+    })),
+  },
+}));
 vi.mock('../../repositories/tableRepository.js', () => ({
   TableRepository: { createTableWithRelations: vi.fn(async () => ({ id: 'table-new' })) },
 }));
@@ -293,9 +306,7 @@ describe('corrida perdida na criação: capa (item 2)', () => {
       .mockReturnValueOnce(row({ id: 'm1' }))
       .mockReturnValueOnce(row(undefined))
       // getDiscordBotToken (upload) consome uma consulta antes do destroyUnusedCover.
-      .mockReturnValueOnce(row(undefined))
-      // destroyUnusedCover: a mesa do rascunho usa a capa vencedora, não o asset desta rodada.
-      .mockReturnValueOnce(row({ cover_url: 'https://res.test/winner.jpg', banner_url: 'https://res.test/winner.jpg' }));
+      .mockReturnValueOnce(row(undefined));
     (db.updateTable as Mock).mockImplementation(() => row(undefined));
     const draftSet = row(undefined);
     trxWith({

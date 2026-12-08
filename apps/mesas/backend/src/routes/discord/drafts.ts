@@ -12,6 +12,7 @@ import { destroyAssetResult } from '@artificio/media';
 import { parseDiscordMessage, ensureSystemSuggestionForDraft, handlePatchDraft, restoreDraft } from './utils.js';
 import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
 import { ensureDraftParseCase } from '../../discord/parseLearning.js';
+import { isCoverAssetInUse } from '../../discord/syncHelpers.js';
 
 const router = Router();
 
@@ -280,7 +281,8 @@ router.delete('/rejected', requireAdmin, async (req: Request, res: Response) => 
         deletableIds.push(target.id);
         continue;
       }
-      const ok = await destroyAssetResult(target.cover_public_id);
+      // Asset compartilhado com mesa ou rascunho vivo: não destrói, a linha pode sair (só o handle deste rascunho some).
+      const ok = (await isCoverAssetInUse(target.cover_public_id, target.id)) || (await destroyAssetResult(target.cover_public_id));
       if (ok) {
         deletableIds.push(target.id);
       } else {

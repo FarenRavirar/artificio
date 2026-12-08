@@ -402,9 +402,14 @@ function normalizeSlots(
 // Este caminho persiste fora do zod, então precisa aplicar sozinho. O valor do rascunho chega como unknown
 // (o schema do sync aceita tudo): número/booleano viram texto, como o node-postgres já fazia com a coluna TEXT;
 // o resto (objeto, lista) não é texto e vira null, em vez de estourar em .replace() dentro do sanitizador.
+function draftMarkdownText(value: unknown): string | null {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return null;
+}
+
 function sanitizeDraftMarkdown(value: unknown): string | null {
-  const text = typeof value === 'string' ? value : typeof value === 'number' || typeof value === 'boolean' ? String(value) : null;
-  const sanitized = sanitizeNullableUserMarkdown(text);
+  const sanitized = sanitizeNullableUserMarkdown(draftMarkdownText(value));
   return sanitized === null || sanitized.trim() === '' ? null : sanitized;
 }
 
@@ -563,16 +568,33 @@ export async function completeReimportClaim(trx: Transaction<Database>, draftId:
     .execute();
 }
 
+// public_id de capa é sha256 dos bytes: outra mesa ou outro rascunho com a mesma imagem usa o mesmo asset.
+// Quem decide destruir consulta isto antes. Procura em QUALQUER mesa (capa ou banner) e em QUALQUER rascunho
+// vivo (status <> 'rejected'): handle igual ou capa no payload. O próprio rascunho (ownDraftId) não conta.
+// Prefixo '/<public_id>' é conservador: pode dar falso positivo (não destrói, vaza o asset), nunca falso negativo.
+export async function isCoverAssetInUse(publicId: string, ownDraftId: string): Promise<boolean> {
+  const needle = `/${publicId}`;
+  const result = await sql<{ in_use: boolean }>`
+    SELECT (
+      EXISTS (
+        SELECT 1 FROM tables t
+         WHERE strpos(coalesce(t.cover_url, ''), ${needle}) > 0 OR strpos(coalesce(t.banner_url, ''), ${needle}) > 0
+      )
+      OR EXISTS (
+        SELECT 1 FROM discord_import_table_drafts d
+         WHERE d.id <> ${ownDraftId}
+           AND d.status <> 'rejected'
+           AND (d.cover_public_id = ${publicId}
+                OR strpos(coalesce(d.normalized_payload -> 'table' ->> 'cover_url', ''), ${needle}) > 0)
+      )
+    ) AS in_use`.execute(db);
+  return result.rows[0]?.in_use === true;
+}
+
 // Capa da corrida perdida que não virou da mesa: o handle fica no rascunho até a destruição dar certo.
-// Se a mesa do rascunho já usa esse asset (URL de capa ou banner), só solta o handle, sem destruir.
+// Se algum outro uso vivo do asset existe (mesa ou rascunho), só solta o handle deste rascunho, sem destruir.
 export async function destroyUnusedCover(draftId: string, publicId: string): Promise<boolean> {
-  const draft = await db
-    .selectFrom('discord_import_table_drafts as draft')
-    .leftJoin('tables as t', 't.id', 'draft.table_id')
-    .select(['t.cover_url', 't.banner_url'])
-    .where('draft.id', '=', draftId)
-    .executeTakeFirst();
-  const inUse = urlReferencesPublicId(draft?.cover_url, publicId) || urlReferencesPublicId(draft?.banner_url, publicId);
+  const inUse = await isCoverAssetInUse(publicId, draftId);
   if (!inUse && !(await destroyAssetResult(publicId))) {
     console.warn('[discord-sync] capa não usada não destruída; handle mantido para retentativa', { draftId });
     return false;
@@ -766,7 +788,7 @@ export const STALE_CLAIM_MS = 10 * 60 * 1000;
 
 // Devolve a 'candidate' um claim abandonado. Sob o mesmo lock do claim e com UPDATE condicional
 // (ainda pendente e ainda velho): um claim vivo ou já concluído não é tocado. Devolve true se reverteu.
-async function releaseStaleReimportClaim(draftId: string, tableId: string): Promise<boolean> {
+function releaseStaleReimportClaim(draftId: string, tableId: string): Promise<boolean> {
   return db.transaction().execute(async (trx) => {
     await lockReimportClaim(trx, draftId, tableId);
     const result = await trx
@@ -821,6 +843,55 @@ async function findDraftReimportDecision(
 // Lê o status depois do upsert. Devolve 'update' ("Atualizar existente") ou 'separate' ("Não é duplicata":
 // o sync cria mesa nova, a arquivada não muda). Qualquer outra decisão (ou ausência) lança erro.
 // `table` com source_id !== sourceId é a própria mesa nova: não cria outra por cima dela.
+// Claim de "Atualizar existente" pendente, sem decisão explícita: sync comum não consome. Claim velho (processo
+// caiu no meio) volta a candidato pendente comum, e o admin pode decidir de novo. Claim recente: recusa.
+async function settlePendingClaimForSync(
+  draftId: string,
+  table: { id: string; title: string },
+  decision: DraftReimportDecisionRow,
+): Promise<void> {
+  const stale = Date.now() - decision.updatedAt.getTime() > STALE_CLAIM_MS;
+  if (!stale || !(await releaseStaleReimportClaim(draftId, table.id))) {
+    throw new DraftStateError(`A decisão desta reimportação de "${table.title}" ainda está sendo aplicada. Nada foi alterado; sincronize de novo em instantes.`);
+  }
+}
+
+// Grava (ou reabre, se estava fechado pelo irmão) o candidato de reimportação do caso de parse deste rascunho,
+// e devolve a linha como ficou. Sem caso de parse gravável, recusa antes de qualquer escrita de candidato.
+async function upsertReimportCandidate(
+  draft: { id: string; status: string },
+  table: { id: string; title: string },
+  payload: ImportTableDraft,
+  messageRow: Record<string, unknown>,
+  messageFk: string,
+  isSeparate: boolean,
+): Promise<DraftReimportDecisionRow | null> {
+  const parseCaseId = await ensureDraftParseCase(draft, payload, messageRow, messageFk);
+  if (!parseCaseId) {
+    throw new DraftStateError(`A mensagem desta mesa já virou a mesa arquivada "${table.title}". Nada foi alterado, e o caso não pôde ser registrado. Sincronize de novo.`);
+  }
+
+  const signals = { kind: 'reimport_archived', draft_id: draft.id, separate_table: isSeparate };
+  // Unique (table_id, candidate_parse_case_id): linha genérica do scan no mesmo par é tomada pela reimportação
+  // (vira candidate, sem a decisão genérica). Linha de reimportação já decidida fica como está.
+  await db
+    .insertInto('table_duplicate_candidates')
+    .values({ table_id: table.id, candidate_parse_case_id: parseCaseId, score: 1, signals_json: signals })
+    .onConflict((oc) => oc.columns(['table_id', 'candidate_parse_case_id']).where('candidate_parse_case_id', 'is not', null)
+      .doUpdateSet({ signals_json: signals, status: 'candidate', reviewed_by: null, reviewed_at: null, updated_at: new Date() })
+      // reviewed_at NULL = fechado automaticamente pelo irmão (não é decisão): volta a pendente para o admin decidir.
+      .where(sql<boolean>`(table_duplicate_candidates.signals_json ->> 'kind') IS DISTINCT FROM 'reimport_archived' OR table_duplicate_candidates.status = 'candidate' OR table_duplicate_candidates.reviewed_at IS NULL`))
+    .execute();
+
+  const row = await db
+    .selectFrom('table_duplicate_candidates')
+    .select(['status', 'signals_json', 'updated_at'])
+    .where('table_id', '=', table.id)
+    .where('candidate_parse_case_id', '=', parseCaseId)
+    .executeTakeFirst();
+  return row ? { status: row.status, parseCaseId, claimPending: isClaimPending(row.signals_json), updatedAt: row.updated_at } : null;
+}
+
 async function recordArchivedReimportDecision(
   draft: { id: string; status: string },
   payload: ImportTableDraft,
@@ -838,41 +909,11 @@ async function recordArchivedReimportDecision(
   if (!decision && explicit) {
     throw new DraftStateError(`A decisão desta reimportação de "${table.title}" não está registrada. Nada foi alterado.`);
   }
-  // Claim de "Atualizar existente" pendente: sync comum não consome. Se está velho (processo caiu no meio),
-  // devolve a candidato e segue como candidato pendente comum: o admin pode decidir de novo.
   if (decision?.claimPending && !explicit) {
-    const stale = Date.now() - decision.updatedAt.getTime() > STALE_CLAIM_MS;
-    if (!stale || !(await releaseStaleReimportClaim(draft.id, table.id))) {
-      throw new DraftStateError(`A decisão desta reimportação de "${table.title}" ainda está sendo aplicada. Nada foi alterado; sincronize de novo em instantes.`);
-    }
+    await settlePendingClaimForSync(draft.id, table, decision);
     decision = null;
   }
-  if (!decision) {
-    const parseCaseId = await ensureDraftParseCase(draft, payload, messageRow, messageFk);
-    if (!parseCaseId) {
-      throw new DraftStateError(`A mensagem desta mesa já virou a mesa arquivada "${table.title}". Nada foi alterado, e o caso não pôde ser registrado. Sincronize de novo.`);
-    }
-
-    const signals = { kind: 'reimport_archived', draft_id: draft.id, separate_table: isSeparate };
-    // Unique (table_id, candidate_parse_case_id): linha genérica do scan no mesmo par é tomada pela reimportação
-    // (vira candidate, sem a decisão genérica). Linha de reimportação já decidida fica como está.
-    await db
-      .insertInto('table_duplicate_candidates')
-      .values({ table_id: table.id, candidate_parse_case_id: parseCaseId, score: 1, signals_json: signals })
-      .onConflict((oc) => oc.columns(['table_id', 'candidate_parse_case_id']).where('candidate_parse_case_id', 'is not', null)
-        .doUpdateSet({ signals_json: signals, status: 'candidate', reviewed_by: null, reviewed_at: null, updated_at: new Date() })
-        // reviewed_at NULL = fechado automaticamente pelo irmão (não é decisão): volta a pendente para o admin decidir.
-        .where(sql<boolean>`(table_duplicate_candidates.signals_json ->> 'kind') IS DISTINCT FROM 'reimport_archived' OR table_duplicate_candidates.status = 'candidate' OR table_duplicate_candidates.reviewed_at IS NULL`))
-      .execute();
-
-    const row = await db
-      .selectFrom('table_duplicate_candidates')
-      .select(['status', 'signals_json', 'updated_at'])
-      .where('table_id', '=', table.id)
-      .where('candidate_parse_case_id', '=', parseCaseId)
-      .executeTakeFirst();
-    decision = row ? { status: row.status, parseCaseId, claimPending: isClaimPending(row.signals_json), updatedAt: row.updated_at } : null;
-  }
+  decision ??= await upsertReimportCandidate(draft, table, payload, messageRow, messageFk, isSeparate);
 
   switch (decision?.status) {
     case 'update_existing':

@@ -10,26 +10,30 @@ import { scanTableDuplicateCandidates } from './tableDuplicateDetection.js';
 let running: Promise<void> | null = null;
 let rerunRequested = false;
 
+// Um scan; se durante ele houve gatilho, roda de novo (encadeado, não em laço com await). Falha de scan só loga.
+// `running` é zerado no mesmo passo síncrono da última checagem de rerunRequested: nenhum gatilho cai entre os dois.
+function runScanUntilIdle(origin: string): Promise<void> {
+  rerunRequested = false;
+  return scanTableDuplicateCandidates()
+    .then(
+      () => undefined,
+      (err: unknown) => {
+        console.error(`[duplicate-scan:${origin}] scan de duplicatas falhou`, err instanceof Error ? err.message : err);
+      },
+    )
+    .then(() => {
+      if (rerunRequested) return runScanUntilIdle(origin);
+      running = null;
+      return undefined;
+    });
+}
+
 export function triggerTableDuplicateScan(origin: string): Promise<void> {
   if (running) {
     rerunRequested = true;
     return running;
   }
-  const loop = (async () => {
-    try {
-      do {
-        rerunRequested = false;
-        try {
-          await scanTableDuplicateCandidates();
-        } catch (err: unknown) {
-          console.error(`[duplicate-scan:${origin}] scan de duplicatas falhou`, err instanceof Error ? err.message : err);
-        }
-      } while (rerunRequested);
-    } finally {
-      // Zera no mesmo passo síncrono da última checagem do while: nenhum gatilho cai entre os dois.
-      running = null;
-    }
-  })();
+  const loop = runScanUntilIdle(origin);
   running = loop;
   return loop;
 }
