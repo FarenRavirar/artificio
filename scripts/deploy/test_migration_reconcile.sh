@@ -180,8 +180,9 @@ echo ""
 echo "=== query_schema_migrations: tabela ausente (banco novo) ==="
 export MOCK_TABLE_EXISTS=f
 assert_query_eq "tabela ausente = ledger vazio, rc 0" ""
-pend="$(list_pending_by_set_diff c s u d "$STUB_MIGRATIONS_DIR" 2>&1)" || true
-if [[ "$pend" == "$STUB_VERSION" ]]; then
+pend_rc=0
+pend="$(list_pending_by_set_diff c s u d "$STUB_MIGRATIONS_DIR" 2>&1)" || pend_rc=$?
+if [[ "$pend_rc" -eq 0 && "$pend" == "$STUB_VERSION" ]]; then
   echo "  ok  tabela ausente: migration do disco fica pendente"
   passed=$((passed + 1))
 else
@@ -194,8 +195,9 @@ echo ""
 echo "=== query_schema_migrations: caminho feliz ==="
 export MOCK_ROWS="$STUB_VERSION"
 assert_query_eq "ledger com linhas devolve as linhas" "$STUB_VERSION"
-pend="$(list_pending_by_set_diff c s u d "$STUB_MIGRATIONS_DIR" 2>&1)" || true
-if [[ -z "$pend" ]]; then
+pend_rc=0
+pend="$(list_pending_by_set_diff c s u d "$STUB_MIGRATIONS_DIR" 2>&1)" || pend_rc=$?
+if [[ "$pend_rc" -eq 0 && -z "$pend" ]]; then
   echo "  ok  caminho feliz: nada pendente"
   passed=$((passed + 1))
 else

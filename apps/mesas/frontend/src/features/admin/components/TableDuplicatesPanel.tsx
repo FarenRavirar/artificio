@@ -4,6 +4,7 @@ import {
   listTableDuplicateCandidates,
   resolveTableDuplicateCandidate,
   scanTableDuplicateCandidates,
+  TableDuplicateConflictError,
   type TableDuplicateCandidate,
   type TableDuplicateDecision,
 } from '../api/tableDuplicatesApi';
@@ -74,13 +75,16 @@ export function TableDuplicatesPanel() {
     }
   };
 
-  const resolve = async (id: string, status: TableDuplicateDecision) => {
-    setResolvingId(id);
+  const resolve = async (candidate: TableDuplicateCandidate, status: TableDuplicateDecision) => {
+    setResolvingId(candidate.id);
     try {
-      await resolveTableDuplicateCandidate(id, status);
+      // Envia o kind que a tela mostra: o servidor recusa (409) se ele mudou desde a leitura.
+      await resolveTableDuplicateCandidate(candidate.id, status, reimportKind(candidate) ? 'reimport_archived' : null);
       await load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Erro ao registrar decisão.');
+      // 409: a lista na tela está defasada; recarrega para mostrar o estado atual.
+      if (error instanceof TableDuplicateConflictError) await load();
     } finally {
       setResolvingId(null);
     }
@@ -138,7 +142,7 @@ export function TableDuplicatesPanel() {
                   {decisions.map((decision) => {
                     const hint = decision.status === 'rejected_duplicate' && kind === 'original' ? NOT_DUPLICATE_HINT : undefined;
                     return (
-                      <button key={decision.status} type="button" title={hint} disabled={resolvingId !== null || loading} onClick={() => resolve(candidate.id, decision.status)} className="rounded-lg border border-white/15 px-3 py-2 text-xs text-white hover:bg-white/10 disabled:opacity-50">
+                      <button key={decision.status} type="button" title={hint} disabled={resolvingId !== null || loading} onClick={() => resolve(candidate, decision.status)} className="rounded-lg border border-white/15 px-3 py-2 text-xs text-white hover:bg-white/10 disabled:opacity-50">
                         {decision.label}
                       </button>
                     );

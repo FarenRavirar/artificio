@@ -80,6 +80,12 @@ function selectDuplicateCandidateView(conn: Kysely<Database> | Transaction<Datab
     ]);
 }
 
+// Filtro único de pendente, usado pela contagem e pela lista (mesmos aliases: parse_draft e
+// candidate_draft). Rascunho que saiu da fila (dos dois lados do par) tira o par das duas; candidato
+// sem rascunho e par cujo outro lado segue na fila continuam.
+const PENDING_PAIR_IN_QUEUE = sql<boolean>`(parse_draft.status in (${sql.join(DRAFT_QUEUE_STATUSES)})
+  and (candidate_draft.id is null or candidate_draft.status in (${sql.join(DRAFT_QUEUE_STATUSES)})))`;
+
 // ─── GET /drafts/duplicate-counts ──────────────────────────────────────────────
 // Badge da lista de rascunhos: pares pendentes por rascunho, contados pelo mesmo parse_case
 // mais recente que GET /drafts/:id/duplicates usa (senão o badge diverge da aba). COUNT
@@ -97,9 +103,7 @@ router.get('/duplicate-counts', requireAdmin, async (_req: Request, res: Respons
       .select(sql<string>`count(distinct coalesce(candidate_case.draft_id::text, candidate_case.id::text))`.as('count'))
       .where('dc.status', '=', 'candidate')
       .where('parse_case.draft_id', 'is not', null)
-      // Rascunho que saiu da fila (dos dois lados do par) não conta, como não aparece na lista.
-      .where('parse_draft.status', 'in', DRAFT_QUEUE_STATUSES)
-      .where((eb) => eb.or([eb('candidate_draft.id', 'is', null), eb('candidate_draft.status', 'in', DRAFT_QUEUE_STATUSES)]))
+      .where(PENDING_PAIR_IN_QUEUE)
       .where('parse_case.id', '=', (eb) => eb
         .selectFrom('discord_parse_cases as latest')
         .select('latest.id')
@@ -129,8 +133,12 @@ router.get('/:id/duplicates', requireAdmin, async (req: Request, res: Response) 
       .executeTakeFirst();
     if (!parseCase) return res.json({ data: [] });
 
+    // Pendente segue o mesmo filtro de fila da contagem; decidido (status <> 'candidate') continua listado.
     const candidates = await selectDuplicateCandidateView()
+      .innerJoin('discord_parse_cases as parse_case', 'parse_case.id', 'dc.parse_case_id')
+      .innerJoin('discord_import_table_drafts as parse_draft', 'parse_draft.id', 'parse_case.draft_id')
       .where('dc.parse_case_id', '=', parseCase.id)
+      .where(sql<boolean>`(dc.status <> 'candidate' or ${PENDING_PAIR_IN_QUEUE})`)
       .orderBy('dc.score', 'desc')
       .execute();
 

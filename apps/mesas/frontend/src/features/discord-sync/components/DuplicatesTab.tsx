@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import type { DuplicateCandidate, DuplicateCandidateDecision } from '../types';
 import { listTableDuplicateCandidates, type TableDuplicateCandidate } from '../../admin/api/tableDuplicatesApi';
@@ -60,6 +60,8 @@ export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplica
     error: string | null;
   }>({ draftId, items: null, error: null });
   const [resolvingId, setResolvingId] = useState<string | null>(null);
+  // Recarga pós-decisão: só a mais recente aplica, para resposta velha não restaurar botões de um par já decidido.
+  const reloadSeqRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -109,17 +111,20 @@ export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplica
       onResolved?.();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Erro ao registrar decisão.');
-      setResolvingId(null);
+      setResolvingId((current) => (current === candidateId ? null : current));
       return;
     }
     // Backend grava a decisão em todas as linhas do mesmo par de rascunhos: recarrega para irmãs não ficarem com botões.
+    const seq = ++reloadSeqRef.current;
     try {
       const fresh = await listDuplicateCandidates(draftId);
+      if (seq !== reloadSeqRef.current) return;
       setState((prev) => (prev.draftId === draftId ? { ...prev, candidates: fresh, error: null } : prev));
     } catch {
+      if (seq !== reloadSeqRef.current) return;
       toast.error('Decisão registrada, mas a lista de candidatos não recarregou. Recarregue a página.');
     } finally {
-      setResolvingId(null);
+      setResolvingId((current) => (current === candidateId ? null : current));
     }
   };
 

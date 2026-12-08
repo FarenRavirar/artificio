@@ -303,30 +303,35 @@ export async function persistDuplicateCandidatesForCase(parseCaseId: string): Pr
       const caseRow = await trx.selectFrom('discord_parse_cases').select('draft_id').where('id', '=', parseCaseId).executeTakeFirst();
       const decidedKeys = await loadDecidedDraftPairKeys(trx);
 
-      for (const candidate of context.duplicate_candidates.slice(0, 10)) {
-        const candidateDraftId = draftOfCase.get(candidate.id) ?? null;
-        if (caseRow?.draft_id && candidateDraftId && decidedKeys.has(draftPairKey(caseRow.draft_id, candidateDraftId))) continue;
-        await trx
-          .insertInto('discord_duplicate_candidates')
-          .values({
-            parse_case_id: parseCaseId,
-            candidate_case_id: candidate.id,
-            score: candidate.score,
-            signals_json: candidate.signals,
-          })
-          .onConflict((oc) =>
-            oc.columns(['parse_case_id', 'candidate_case_id']).doUpdateSet({
-              score: candidate.score,
-              // Linha do scan de rascunhos mantém 'draft_scan' (participação do scan) e ganha 'parser_exact'
-              // (evidência do parser). Sem a primeira o scan não a reconhece; sem a segunda o scan a sobrescreve.
-              signals_json: sql`excluded.signals_json || (case when discord_duplicate_candidates.signals_json->>'source' = 'draft_scan' then '{"source":"draft_scan","parser_exact":true}'::jsonb else '{}'::jsonb end)`,
-              updated_at: new Date(),
-            })
-              // Linha do scan de rascunhos (source 'draft_scan') só é trocada por sinal de hash exato.
-              .where(sql<boolean>`discord_duplicate_candidates.signals_json->>'source' is distinct from 'draft_scan' or ${candidate.signals.raw_hash_exact || candidate.signals.normalized_hash_exact}`),
-          )
-          .execute();
-      }
+      // Um insert em lote (no máximo 10 linhas, parse_case_id distintos) em vez de um por candidato:
+      // o onConflict lê o sinal de hash exato de cada linha via excluded, então o resultado é o mesmo.
+      const rows = context.duplicate_candidates.slice(0, 10)
+        .filter((candidate) => {
+          const candidateDraftId = draftOfCase.get(candidate.id) ?? null;
+          return !(caseRow?.draft_id && candidateDraftId && decidedKeys.has(draftPairKey(caseRow.draft_id, candidateDraftId)));
+        })
+        .map((candidate) => ({
+          parse_case_id: parseCaseId,
+          candidate_case_id: candidate.id,
+          score: candidate.score,
+          signals_json: candidate.signals,
+        }));
+      if (rows.length === 0) return;
+      await trx
+        .insertInto('discord_duplicate_candidates')
+        .values(rows)
+        .onConflict((oc) =>
+          oc.columns(['parse_case_id', 'candidate_case_id']).doUpdateSet((eb) => ({
+            score: eb.ref('excluded.score'),
+            // Linha do scan de rascunhos mantém 'draft_scan' (participação do scan) e ganha 'parser_exact'
+            // (evidência do parser). Sem a primeira o scan não a reconhece; sem a segunda o scan a sobrescreve.
+            signals_json: sql`excluded.signals_json || (case when discord_duplicate_candidates.signals_json->>'source' = 'draft_scan' then '{"source":"draft_scan","parser_exact":true}'::jsonb else '{}'::jsonb end)`,
+            updated_at: new Date(),
+          }))
+            // Linha do scan de rascunhos (source 'draft_scan') só é trocada por sinal de hash exato (da linha proposta).
+            .where(sql<boolean>`discord_duplicate_candidates.signals_json->>'source' is distinct from 'draft_scan' or coalesce((excluded.signals_json->>'raw_hash_exact')::boolean, false) or coalesce((excluded.signals_json->>'normalized_hash_exact')::boolean, false)`),
+        )
+        .execute();
     });
   } catch (error: unknown) {
     console.error('[persistDuplicateCandidatesForCase]', error instanceof Error ? error.message : 'unknown error');

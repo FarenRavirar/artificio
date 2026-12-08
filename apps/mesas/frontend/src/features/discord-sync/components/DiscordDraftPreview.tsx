@@ -316,7 +316,7 @@ export function DiscordDraftPreview({ draft, onUpdate, onClose, api, onBeforeSyn
     }`;
 
   // Guarda de descarte: sem alterações sujas passa direto; com elas, só segue se o admin confirmar.
-  const confirmDiscardIfDirty = useCallback(async () => {
+  const confirmDiscardIfDirty = useCallback(() => {
     if (!h.dirty) return true;
     return confirm({
       title: 'Descartar alterações?',
@@ -339,7 +339,8 @@ export function DiscordDraftPreview({ draft, onUpdate, onClose, api, onBeforeSyn
     if (!onOpenTableDuplicates) return;
     // Sem alterações sujas navega na hora (sem esperar promise de confirmação).
     if (!h.dirty) { onOpenTableDuplicates(); return; }
-    confirmDiscardIfDirty()
+    // confirm() pode devolver boolean direto (sem diálogo): Promise.resolve cobre os dois casos.
+    Promise.resolve(confirmDiscardIfDirty())
       .then((confirmed) => { if (confirmed) onOpenTableDuplicates(); })
       .catch(() => undefined);
   }, [confirmDiscardIfDirty, h.dirty, onOpenTableDuplicates]);

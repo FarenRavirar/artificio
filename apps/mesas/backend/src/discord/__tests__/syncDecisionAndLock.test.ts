@@ -4,7 +4,30 @@ vi.mock('../../db', () => ({ db: { selectFrom: vi.fn(), updateTable: vi.fn(), in
 vi.mock('../../repositories/tableRepository.js', () => ({
   TableRepository: { createTableWithRelations: vi.fn(async () => ({ id: 'table-new' })) },
 }));
+// ensureDraftParseCase é substituída: a versão real chama recordDraftParseCase pelo binding interno do módulo,
+// que este mock não alcança. A consulta de caso existente é a mesma (uma selectFrom na fila do db mockado).
 vi.mock('../parseLearning.js', () => ({
+  ensureDraftParseCase: vi.fn(async (
+    draft: { id: string; status: string },
+    payload: unknown,
+    messageRow: Record<string, unknown>,
+    messageFk: string,
+  ) => {
+    const existing = await (db.selectFrom as Mock)('discord_parse_cases')
+      .select(['id']).where('draft_id', '=', draft.id).orderBy('created_at', 'desc').limit(1).executeTakeFirst();
+    if (existing) return (existing as { id: string }).id;
+    // Mapeamento de id da mensagem (Discord x inbox) espelhado de parseLearning.ensureDraftParseCase.
+    const isInbox = messageFk === 'import_message_id';
+    return recordDraftParseCase({
+      message: messageRow as never,
+      draftId: draft.id,
+      discordMessageId: isInbox ? null : undefined,
+      importMessageId: isInbox ? String(messageRow.id) : undefined,
+      deterministicResult: payload as never,
+      finalResult: payload as never,
+      finalAction: 'draft',
+    });
+  }),
   recordDraftParseCase: vi.fn(async () => 'case-x'),
   recordParseFeedback: vi.fn(async () => undefined),
   extractDraftScope: vi.fn(() => ({})),
@@ -211,6 +234,53 @@ describe('"Atualizar existente" recusa alvo diferente do decidido (item 5)', () 
   });
 });
 
+describe('claim pendente de "Atualizar existente": claim preso (item 1)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const pendingClaimRow = (ageMs: number) => row({
+    status: 'update_existing',
+    parse_case_id: 'case-1',
+    signals_json: { kind: 'reimport_archived', claim_pending: true },
+    updated_at: new Date(Date.now() - ageMs),
+  });
+
+  it('claim recente: sync comum recusa e não reverte nada', async () => {
+    (db.selectFrom as Mock)
+      .mockReturnValueOnce(draftRow())
+      .mockReturnValueOnce(row({ id: 'm1' }))
+      .mockReturnValueOnce(archivedOriginal())
+      .mockReturnValueOnce(pendingClaimRow(60_000));
+    trxWith();
+
+    const error = await syncDiscordDraftToTable('d1').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(DraftStateError);
+    expect((error as Error).message).toContain('ainda está sendo aplicada');
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  it('claim velho (processo caiu): devolve a candidate sob o lock e segue como pendente comum', async () => {
+    (db.selectFrom as Mock)
+      .mockReturnValueOnce(draftRow())
+      .mockReturnValueOnce(row({ id: 'm1' }))
+      .mockReturnValueOnce(archivedOriginal())
+      .mockReturnValueOnce(pendingClaimRow(20 * 60_000))
+      .mockReturnValueOnce(row(undefined))
+      .mockReturnValueOnce(row({ status: 'candidate' }));
+    (db.insertInto as Mock).mockImplementation(() => insertCapture().chain);
+    const trx = trxWith({ updateTable: vi.fn(() => row({ numUpdatedRows: BigInt(1) })) });
+
+    const error = await syncDiscordDraftToTable('d1').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ArchivedTableDecisionError);
+    expect(trx.selectNoFrom).toHaveBeenCalled();
+    expect(trx.updateTable).toHaveBeenCalledWith('table_duplicate_candidates');
+    expect(TableRepository.createTableWithRelations).not.toHaveBeenCalled();
+  });
+});
+
 describe('corrida perdida na criação: capa (item 2)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -221,7 +291,11 @@ describe('corrida perdida na criação: capa (item 2)', () => {
     (db.selectFrom as Mock)
       .mockReturnValueOnce(draftRow({ normalized_payload: withCoverSource }))
       .mockReturnValueOnce(row({ id: 'm1' }))
-      .mockReturnValueOnce(row(undefined));
+      .mockReturnValueOnce(row(undefined))
+      // getDiscordBotToken (upload) consome uma consulta antes do destroyUnusedCover.
+      .mockReturnValueOnce(row(undefined))
+      // destroyUnusedCover: a mesa do rascunho usa a capa vencedora, não o asset desta rodada.
+      .mockReturnValueOnce(row({ cover_url: 'https://res.test/winner.jpg', banner_url: 'https://res.test/winner.jpg' }));
     (db.updateTable as Mock).mockImplementation(() => row(undefined));
     const draftSet = row(undefined);
     trxWith({
@@ -239,6 +313,28 @@ describe('corrida perdida na criação: capa (item 2)', () => {
     expect(finalSet).not.toHaveProperty('cover_public_id');
     expect(destroyAssetResult).toHaveBeenCalledWith('loser-pub');
     expect(db.updateTable).toHaveBeenCalledWith('discord_import_table_drafts');
+  });
+
+  it('corrida com o mesmo asset (hash igual, overwrite:false): não destrói a capa da vencedora e zera o handle', async () => {
+    const withCoverSource = { ...payload, table: { ...payload.table, cover_url_source: 'https://cdn.discordapp.test/a.png' } };
+    (db.selectFrom as Mock)
+      .mockReturnValueOnce(draftRow({ normalized_payload: withCoverSource }))
+      .mockReturnValueOnce(row({ id: 'm1' }))
+      .mockReturnValueOnce(row(undefined))
+      .mockReturnValueOnce(row(undefined));
+    (db.updateTable as Mock).mockImplementation(() => row(undefined));
+    const draftSet = row(undefined);
+    trxWith({
+      selectFrom: vi.fn(() => row({ id: 'table-raced', archived_at: null, cover_url: 'https://res.test/v1/loser-pub.jpg' })),
+      updateTable: vi.fn(() => draftSet),
+    });
+
+    const result = await syncDiscordDraftToTable('d1');
+
+    expect(result).toEqual({ tableId: 'table-raced', created: false });
+    const finalSet = draftSet.set.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(finalSet).toHaveProperty('cover_public_id', null);
+    expect(destroyAssetResult).not.toHaveBeenCalled();
   });
 });
 

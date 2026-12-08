@@ -77,6 +77,20 @@ describe('POST /admin/discord/messages/:id/parse: caso de parse ligado ao rascun
     expect(parseOrder).toBeLessThan(scanOrder);
   });
 
+  it('falha ao gravar o caso: não responde 200 e o scan roda mesmo assim', async () => {
+    vi.mocked(recordDraftParseCase).mockResolvedValueOnce(null);
+    vi.mocked(db.selectFrom)
+      .mockReturnValueOnce(q(message) as never)
+      .mockReturnValueOnce(q(undefined) as never);
+    vi.mocked(db.insertInto).mockReturnValueOnce(q(undefined, [{ id: 'draft-2' }]) as never);
+    vi.mocked(db.updateTable).mockReturnValueOnce(q() as never);
+
+    const res = await request(app).post('/admin/discord/messages/m1/parse');
+
+    expect(res.status).toBe(500);
+    expect(triggerTableDuplicateScan).toHaveBeenCalledWith('parse');
+  });
+
   it('rascunho existente: reparse grava o caso com o mesmo draft_id atualizado', async () => {
     vi.mocked(db.selectFrom)
       .mockReturnValueOnce(q(message) as never)

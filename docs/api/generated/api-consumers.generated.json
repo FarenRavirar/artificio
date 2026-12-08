@@ -1596,7 +1596,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authPatch",
-      "line": 54
+      "line": 100
     },
     {
       "app": "mesas-frontend",
@@ -1686,7 +1686,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authGet",
-      "line": 40
+      "line": 59
     },
     {
       "app": "mesas-frontend",
@@ -1696,7 +1696,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authPost",
-      "line": 47
+      "line": 87
     },
     {
       "app": "mesas-frontend",

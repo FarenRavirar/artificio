@@ -8,6 +8,7 @@
  */
 import { db } from '../db/index.js';
 import { destroyAssetResult } from '@artificio/media';
+import { destroyUnusedCover, listSyncedDraftsWithUnusedCover } from '../discord/syncHelpers.js';
 
 /** Remove o cover_url do payload normalizado (asset não existe mais). */
 function stripCoverUrl(payload: unknown): unknown {
@@ -94,6 +95,16 @@ async function main(): Promise<void> {
   }
 
   console.log(`[discord-orphan-cleanup] concluído: ${destroyed} destruídos, ${failed} falhas.`);
+
+  // Capa de corrida perdida (rascunho já sincronizado) cuja destruição falhou no sync: nova tentativa aqui.
+  // Sem TTL: a capa já não é usada, então não há motivo para esperar 30 dias. destroyUnusedCover não destrói
+  // asset que a mesa ainda referencia.
+  const unusedCovers = await listSyncedDraftsWithUnusedCover();
+  let unusedSettled = 0;
+  for (const draft of unusedCovers) {
+    if (await destroyUnusedCover(draft.id, draft.cover_public_id)) unusedSettled++;
+  }
+  console.log(`[discord-orphan-cleanup] capas de corrida perdida: ${unusedSettled}/${unusedCovers.length} resolvidas.`);
 }
 
 main()

@@ -11,6 +11,7 @@ import { stripSeparatorLines } from '../../discord/parseDiscordAnnouncement.js';
 import { destroyAssetResult } from '@artificio/media';
 import { parseDiscordMessage, ensureSystemSuggestionForDraft, handlePatchDraft, restoreDraft } from './utils.js';
 import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
+import { ensureDraftParseCase } from '../../discord/parseLearning.js';
 
 const router = Router();
 
@@ -397,6 +398,20 @@ router.post('/:id/reparse', requireAdmin, async (req: Request, res: Response) =>
       .where('id', '=', req.params.id)
       .returningAll()
       .execute();
+
+    // Rascunho legado (gravado por /fetch antes do caso de parse) não tem caso: o scan o ignora (innerJoin).
+    // Falha de gravação vira 500 para o admin reparsear de novo; a linha do rascunho já foi atualizada,
+    // então o scan roda mesmo assim (mesmo motivo do /parse).
+    const parseCaseId = await ensureDraftParseCase(
+      { id: req.params.id, status: normalized.status },
+      normalized.draft,
+      message,
+      'discord_message_id',
+    );
+    if (!parseCaseId) {
+      await triggerTableDuplicateScan('reparse-draft');
+      return res.status(500).json({ error: 'Rascunho salvo, mas o caso de parse não foi registrado. Reparseie para tentar de novo.' });
+    }
 
     await ensureSystemSuggestionForDraft(
       normalized.draft,

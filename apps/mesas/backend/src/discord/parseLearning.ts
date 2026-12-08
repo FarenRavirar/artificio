@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db } from '../db/index.js';
 import type { DiscordParseShadowAction } from '../db/types.js';
+import type { ImportTableDraft } from './types.js';
 import { persistDuplicateCandidatesForCase } from './parseRetrieval.js';
 import { recordParseLayerShadowDecisions } from './parseEval.js';
 import { stripSeparatorLines } from './parseDiscordAnnouncement.js';
@@ -254,6 +255,36 @@ export async function recordParseCase(input: Parameters<typeof buildParseCaseCon
  */
 export function recordDraftParseCase(input: Parameters<typeof recordParseCase>[0] & { draftId: string }): Promise<string | null> {
   return recordParseCase(input);
+}
+
+// Caso de parse do rascunho (scan parte de discord_parse_cases). Só grava se não houver nenhum:
+// reparse já grava o seu. Devolve null se a gravação falhou.
+export async function ensureDraftParseCase(
+  draft: { id: string; status: string },
+  payload: ImportTableDraft,
+  messageRow: Record<string, unknown>,
+  messageFk: string,
+): Promise<string | null> {
+  const parseCase = await db
+    .selectFrom('discord_parse_cases')
+    .select(['id'])
+    .where('draft_id', '=', draft.id)
+    .orderBy('created_at', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  if (parseCase) return parseCase.id;
+  const isInbox = messageFk === 'import_message_id';
+  return recordDraftParseCase({
+    // messageRow é da tabela genérica config.messageTable; recordParseCase só lê campos de identificação e texto.
+    message: messageRow as unknown as Parameters<typeof recordDraftParseCase>[0]['message'],
+    draftId: draft.id,
+    // Inbox: o id da mensagem é de import_messages; sem zerar discord_message_id, ele iria para a coluna do Discord.
+    discordMessageId: isInbox ? null : undefined,
+    importMessageId: isInbox ? String(messageRow.id) : undefined,
+    deterministicResult: payload,
+    finalResult: payload,
+    finalAction: parseActionFromDraftStatus(draft.status),
+  });
 }
 
 async function findLatestParseCaseIdForDraft(draftId: string): Promise<string | null> {

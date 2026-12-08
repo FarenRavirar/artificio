@@ -78,13 +78,19 @@ router.post('/:id/parse', requireAdmin, async (req: Request, res: Response) => {
       .execute();
 
     // Sem este caso o rascunho fica fora do scan de duplicatas (ele parte de discord_parse_cases).
-    await recordDraftParseCase({
+    // recordDraftParseCase devolve null em falha (não lança): sem caso não há 200, para o admin retentar.
+    const parseCaseId = await recordDraftParseCase({
       message,
       draftId: draft.id,
       deterministicResult: parsed,
       finalResult: normalized.draft,
       finalAction: parseActionFromNormalizedStatus(normalized.status),
     });
+    if (!parseCaseId) {
+      // O rascunho já mudou: o scan roda mesmo assim, para os candidatos não ficarem com o conteúdo antigo.
+      await triggerTableDuplicateScan('parse');
+      return res.status(500).json({ error: 'Rascunho salvo, mas o caso de parse não foi registrado. Parseie de novo.' });
+    }
 
     await ensureSystemSuggestionForDraft(
       normalized.draft,

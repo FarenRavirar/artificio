@@ -64,7 +64,8 @@ function setupTransaction(opts: { candidateRow: unknown; feedbackId?: string; si
       .mockReturnValueOnce(chain({ draft_id: 'draft-1' }))
       .mockReturnValue(chain(opts.sibling)),
     updateTable: vi.fn((table: string) => {
-      const builder = chain(table === 'table_duplicate_candidates' ? opts.candidateRow : undefined);
+      // execute() sem returning devolve o resultado do UPDATE: release só apaga o feedback se reverteu (numUpdatedRows > 0).
+      const builder = chain(table === 'table_duplicate_candidates' ? opts.candidateRow : undefined, [{ numUpdatedRows: BigInt(1) }]);
       (updates[table] ??= []).push(builder);
       return builder;
     }),
@@ -196,7 +197,7 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
     mockCandidateAndTarget({ draft_id: 'draft-1', discord_message_id: 'm1' });
     const { DraftStateError } = await import('../../discord/syncHelpers.js');
     vi.mocked(syncDiscordDraftToTable).mockRejectedValue(new DraftStateError('Draft draft-1 precisa estar com status ready antes de sincronizar.'));
-    setupTransaction({ candidateRow: { ...reimportCandidate, status: 'update_existing' }, feedbackId: 'fb-1' });
+    const { updates } = setupTransaction({ candidateRow: { ...reimportCandidate, status: 'update_existing' }, feedbackId: 'fb-1' });
 
     const res = await request(app)
       .patch('/api/v1/admin/table-duplicate-candidates/cand-1')
@@ -205,8 +206,9 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
     expect(res.status).toBe(422);
     expect(res.body.error).toContain('status ready');
     // Reversão: candidato volta a 'candidate' (só se ainda estava na decisão tentada) e o feedback sai.
-    const releaseUpdate = vi.mocked(db.updateTable).mock.results[0]?.value as FakeChain;
-    expect(db.updateTable).toHaveBeenCalledWith('table_duplicate_candidates');
+    // Escritas em table_duplicate_candidates dentro da trx: [0] é o claim, [1] é o release.
+    const releaseUpdate = updates.table_duplicate_candidates?.[1] as FakeChain;
+    expect(releaseUpdate).toBeDefined();
     expect(releaseUpdate.set).toHaveBeenCalledWith(expect.objectContaining({ status: 'candidate' }));
     expect(releaseUpdate.where).toHaveBeenCalledWith('status', '=', 'update_existing');
     expect(db.deleteFrom).toHaveBeenCalledWith('discord_parse_feedback');
@@ -323,7 +325,7 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
     mockCandidateAndTarget({ draft_id: 'draft-1', discord_message_id: 'm1' });
     const { DraftStateError } = await import('../../discord/syncHelpers.js');
     vi.mocked(syncDiscordDraftToTable).mockRejectedValue(new DraftStateError('Título obrigatório para sync.'));
-    setupTransaction({ candidateRow: { ...reimportCandidate, status: 'rejected_duplicate' }, feedbackId: 'fb-1' });
+    const { updates } = setupTransaction({ candidateRow: { ...reimportCandidate, status: 'rejected_duplicate' }, feedbackId: 'fb-1' });
 
     const res = await request(app)
       .patch('/api/v1/admin/table-duplicate-candidates/cand-1')
@@ -331,7 +333,7 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
 
     expect(res.status).toBe(422);
     expect(res.body.error).toBe('Título obrigatório para sync.');
-    const releaseUpdate = vi.mocked(db.updateTable).mock.results[0]?.value as FakeChain;
+    const releaseUpdate = updates.table_duplicate_candidates?.[1] as FakeChain;
     expect(releaseUpdate.set).toHaveBeenCalledWith(expect.objectContaining({ status: 'candidate' }));
     expect(releaseUpdate.where).toHaveBeenCalledWith('status', '=', 'rejected_duplicate');
     expect(db.deleteFrom).toHaveBeenCalledWith('discord_parse_feedback');

@@ -30,26 +30,49 @@ describe('triggerTableDuplicateScan', () => {
     expect(scanMock).toHaveBeenCalledTimes(1);
   });
 
-  it('coalesce gatilhos durante um scan em andamento: no máximo um rerun', async () => {
+  it('coalesce gatilhos durante um scan em andamento: no máximo um rerun, e as promises esperam o rerun', async () => {
     const first = deferred<{ tablePairs: number; draftPairs: number }>();
-    scanMock.mockReturnValueOnce(first.promise).mockResolvedValue({ tablePairs: 0, draftPairs: 0 });
+    const second = deferred<{ tablePairs: number; draftPairs: number }>();
+    scanMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
 
-    triggerTableDuplicateScan('import');
-    triggerTableDuplicateScan('sync');
-    triggerTableDuplicateScan('fetch');
-    triggerTableDuplicateScan('parse');
+    const pending = [
+      triggerTableDuplicateScan('import'),
+      triggerTableDuplicateScan('sync'),
+      triggerTableDuplicateScan('fetch'),
+      triggerTableDuplicateScan('parse'),
+    ];
+    let finished = false;
+    const all = Promise.all(pending).then(() => { finished = true; });
     expect(scanMock).toHaveBeenCalledTimes(1);
 
     first.resolve({ tablePairs: 0, draftPairs: 0 });
     await flush();
     await flush();
     expect(scanMock).toHaveBeenCalledTimes(2);
+    expect(finished).toBe(false);
+
+    second.resolve({ tablePairs: 0, draftPairs: 0 });
+    await all;
+    expect(finished).toBe(true);
   });
 
-  it('loga falha com a origem e não lança', async () => {
+  it('loga falha com a origem, não lança e as promises resolvem mesmo com a falha', async () => {
     scanMock.mockRejectedValue(new Error('lock indisponível'));
-    expect(() => triggerTableDuplicateScan('inbox-sync')).not.toThrow();
-    await flush();
+    const pending = triggerTableDuplicateScan('inbox-sync');
+    expect(pending).toBeInstanceOf(Promise);
+    await expect(pending).resolves.toBeUndefined();
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('inbox-sync'), 'lock indisponível');
+  });
+
+  it('falha no scan em andamento não derruba os gatilhos que esperam o rerun', async () => {
+    const first = deferred<{ tablePairs: number; draftPairs: number }>();
+    scanMock.mockReturnValueOnce(first.promise).mockResolvedValue({ tablePairs: 0, draftPairs: 0 });
+
+    const a = triggerTableDuplicateScan('import');
+    const b = triggerTableDuplicateScan('sync');
+    first.reject(new Error('lock indisponível'));
+
+    await expect(Promise.all([a, b])).resolves.toEqual([undefined, undefined]);
+    expect(scanMock).toHaveBeenCalledTimes(2);
   });
 });

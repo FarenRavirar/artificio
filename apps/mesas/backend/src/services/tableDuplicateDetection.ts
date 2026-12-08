@@ -66,10 +66,11 @@ export function gmNameKey(name: string | null | undefined): string | null {
 }
 
 // Títulos iguais exceto pelo número (e o número difere) = série. Aplica-se ao score base.
+// titleKey nos dois lados antes de comparar: "A Maldição da Lua 1" e "Maldição da Lua 2" são série.
 export function isNumberedSeries(leftTitle: string, rightTitle: string): boolean {
   const isNumber = (token: string) => /^\d+$/.test(token);
-  const a = normalizeText(leftTitle).split(' ');
-  const b = normalizeText(rightTitle).split(' ');
+  const a = titleKey(leftTitle).split(' ');
+  const b = titleKey(rightTitle).split(' ');
   const numbersA = a.filter(isNumber).join(' ');
   const numbersB = b.filter(isNumber).join(' ');
   if (!numbersA && !numbersB) return false;

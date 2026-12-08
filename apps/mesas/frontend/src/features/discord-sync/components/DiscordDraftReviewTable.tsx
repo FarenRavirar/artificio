@@ -154,10 +154,10 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
     setSelectedIds(new Set());
     try {
       const fetchFn = listDraftsProp ?? ((params) => discordSyncApi.getDrafts(params));
-      const [data] = await Promise.all([
-        fetchFn({ status: statusFilter || undefined, limit: 100, origin: originFilter }),
-        refreshDuplicateCounts(),
-      ]);
+      // Selos não seguram a fila: a lista renderiza assim que chega, e a contagem de duplicatas
+      // atualiza os badges depois (refreshDuplicateCounts não rejeita: cada fonte tem .catch).
+      void refreshDuplicateCounts();
+      const data = await fetchFn({ status: statusFilter || undefined, limit: 100, origin: originFilter });
       setDrafts(Array.isArray(data) ? data : []);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Erro ao carregar drafts.');

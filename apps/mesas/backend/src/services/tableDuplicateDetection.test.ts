@@ -180,6 +180,8 @@ describe('tableDuplicateDetection', () => {
       expect(isNumberedSeries('Noites em Boston (Mesa 1)', 'Noites em Boston (Mesa 2)')).toBe(true);
       expect(isNumberedSeries('Noites em Boston', 'Noites em Boston')).toBe(false);
       expect(isNumberedSeries('Noites em Boston (Mesa 1)', 'Noites em Nova York (Mesa 1)')).toBe(false);
+      // Artigo inicial não pode esconder a série: titleKey dos dois lados antes de comparar.
+      expect(isNumberedSeries('A Maldição da Lua 1', 'Maldição da Lua 2')).toBe(true);
     });
 
     it('texto idêntico com número diferente fica abaixo do limiar', () => {
@@ -189,6 +191,24 @@ describe('tableDuplicateDetection', () => {
         { ...base, id: 'b', title: 'Noites em Boston (Mesa 2)', description, gmKeys: ['name:mestre a'] },
       );
       expect(result.score).toBeLessThan(0.75);
+    });
+
+    it('artigo inicial diferente com número diferente fica abaixo do limiar', () => {
+      const description = 'Investigação de horror gótico na Transilvânia.';
+      const result = scoreTableDuplicate(
+        { ...base, title: 'A Maldição da Lua 1', description, systemId: 'sys-1', gmKeys: ['name:mestre a'] },
+        { ...base, id: 'b', title: 'Maldição da Lua 2', description, systemId: 'sys-1', gmKeys: ['name:mestre a'] },
+      );
+      expect(result.score).toBeLessThan(0.75);
+    });
+
+    it('mesma source_url entre duas mesas continua sendo identidade mesmo em série', () => {
+      const result = scoreTableDuplicate(
+        { ...base, title: 'A Maldição da Lua 1', sourceUrl: 'https://forms.example/x' },
+        { ...base, id: 'b', title: 'Maldição da Lua 2', sourceUrl: 'https://forms.example/x' },
+        { sourceUrlIsIdentity: true },
+      );
+      expect(result.score).toBeGreaterThanOrEqual(0.75);
     });
   });
 

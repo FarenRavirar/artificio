@@ -13,7 +13,7 @@ import { DRAFT_QUEUE_STATUSES, scanTableDuplicateCandidates } from '../services/
 import { triggerTableDuplicateScan } from '../services/duplicateScanTrigger.js';
 import { syncDiscordDraftToTable, DiscordDraftSyncValidationError } from '../discord/syncDiscordDraftToTable.js';
 import { syncImportDraftToTable, DraftSyncValidationError } from '../inbox/syncImportDraftToTable.js';
-import { DraftStateError, rejectDraftsWithFeedback } from '../discord/syncHelpers.js';
+import { CLAIM_PENDING_KEY, DraftStateError, lockReimportClaim, rejectDraftsWithFeedback } from '../discord/syncHelpers.js';
 
 const router = Router();
 
@@ -187,18 +187,32 @@ router.get('/tables/duplicates', authMiddleware, async (req: Request, res: Respo
   }
 });
 
+// expected_kind: o tipo que o admin viu ao decidir ("reimport_archived", ou null para candidato genérico).
+// Ausente = não confere. Diferente do kind atual = 409, e o claim também não grava nada.
 const duplicateDecisionSchema = z.object({
   status: z.enum(['confirmed_duplicate', 'rejected_duplicate', 'update_existing']),
+  expected_kind: z.enum(['reimport_archived']).nullable().optional(),
 });
 
 type DuplicateCandidate = Selectable<TableDuplicateCandidatesTable>;
 type DuplicateDecision = z.infer<typeof duplicateDecisionSchema>['status'];
 
+// Kind atual do candidato, no mesmo formato do expected_kind: 'reimport_archived' ou null (genérico).
+function currentCandidateKind(candidate: DuplicateCandidate): 'reimport_archived' | null {
+  const signals = candidate.signals_json as Record<string, unknown> | null;
+  return signals?.kind === 'reimport_archived' ? 'reimport_archived' : null;
+}
+
 // Reimportação de mensagem já arquivada (kind marcado pelo sync): a decisão tem efeito real.
 // Demais candidatos: só status.
 function isReimportArchivedCandidate(candidate: DuplicateCandidate): boolean {
-  const signals = candidate.signals_json as Record<string, unknown> | null;
-  return signals?.kind === 'reimport_archived';
+  return currentCandidateKind(candidate) === 'reimport_archived';
+}
+
+// Kind bruto (string ou null) para o filtro SQL do claim: o UPDATE só casa se o kind ainda é o lido.
+function rawCandidateKind(candidate: DuplicateCandidate): string | null {
+  const kind = (candidate.signals_json as Record<string, unknown> | null)?.kind;
+  return typeof kind === 'string' ? kind : null;
 }
 
 async function isParseCaseDraftInQueue(parseCaseId: string): Promise<boolean> {
@@ -226,16 +240,16 @@ function claimCandidateDecision(
   adminUserId: string | null,
 ): Promise<{ row: DuplicateCandidate; feedbackId: string | null } | null | 'sibling_decided'> {
   return db.transaction().execute(async (trx): Promise<{ row: DuplicateCandidate; feedbackId: string | null } | null | 'sibling_decided'> => {
-    if (candidate.candidate_parse_case_id && isReimportArchivedCandidate(candidate)) {
+    const reimport = candidate.candidate_parse_case_id !== null && isReimportArchivedCandidate(candidate);
+    if (candidate.candidate_parse_case_id && reimport) {
       const pair = await trx
         .selectFrom('discord_parse_cases')
         .select('draft_id')
         .where('id', '=', candidate.candidate_parse_case_id)
         .executeTakeFirst();
-      if (pair) {
-        await trx
-          .selectNoFrom(sql`pg_advisory_xact_lock(hashtextextended(${`mesas:reimport-claim:${pair.draft_id}:${candidate.table_id}`}, 0))`.as('lock'))
-          .execute();
+      if (pair?.draft_id) {
+        await lockReimportClaim(trx, pair.draft_id, candidate.table_id);
+        // Só decisão humana conta (reviewed_at): irmão fechado automaticamente não bloqueia a decisão deste caso.
         const decidedSibling = await trx
           .selectFrom('table_duplicate_candidates as sibling')
           .innerJoin('discord_parse_cases as sibling_case', 'sibling_case.id', 'sibling.candidate_parse_case_id')
@@ -244,17 +258,28 @@ function claimCandidateDecision(
           .where('sibling.table_id', '=', candidate.table_id)
           .where('sibling.id', '<>', candidate.id)
           .where('sibling.status', '<>', 'candidate')
+          .where('sibling.reviewed_at', 'is not', null)
           .where(sql<boolean>`sibling.signals_json ->> 'kind' = 'reimport_archived'`)
           .executeTakeFirst();
         if (decidedSibling) return 'sibling_decided';
       }
     }
 
+    // Filtra também pelo kind lido: se o candidato mudou de tipo desde a leitura, o UPDATE não casa (409).
+    // Decisão "Atualizar existente" grava a marca de claim em andamento; quem a remove é a escrita na mesa.
+    const pendingClaim = reimport && decision === 'update_existing';
     const row = await trx
       .updateTable('table_duplicate_candidates')
-      .set({ status: decision, reviewed_by: adminUserId, reviewed_at: new Date(), updated_at: new Date() })
+      .set({
+        status: decision,
+        reviewed_by: adminUserId,
+        reviewed_at: new Date(),
+        updated_at: new Date(),
+        ...(pendingClaim ? { signals_json: sql`signals_json || ${JSON.stringify({ [CLAIM_PENDING_KEY]: true })}::jsonb` } : {}),
+      })
       .where('id', '=', candidate.id)
       .where('status', '=', 'candidate')
+      .where(sql<boolean>`signals_json ->> 'kind' IS NOT DISTINCT FROM ${rawCandidateKind(candidate)}`)
       .returningAll()
       .executeTakeFirst();
     if (!row) return null;
@@ -284,14 +309,36 @@ function claimCandidateDecision(
 
 // Desfaz a reivindicação quando um efeito falha: candidato volta a 'candidate' e o feedback sai.
 // Não é uma transação única porque o sync faz upload no Cloudinary e abre transações próprias.
-async function releaseCandidateDecision(candidate: DuplicateCandidate, decision: DuplicateDecision, feedbackId: string | null) {
-  await db
-    .updateTable('table_duplicate_candidates')
-    .set({ status: 'candidate', reviewed_by: candidate.reviewed_by, reviewed_at: candidate.reviewed_at, updated_at: new Date() })
-    .where('id', '=', candidate.id)
-    .where('status', '=', decision)
-    .execute();
-  if (feedbackId) await db.deleteFrom('discord_parse_feedback').where('id', '=', feedbackId).execute();
+// Só solta se ainda há o que desfazer: claim pendente (a escrita na mesa remove a marca ao commitar) e rascunho
+// não sincronizado (decisão "Não é duplicata" e "Confirmar" não usam a marca; depois do sync o rascunho já é
+// synced e a decisão vale). Mesmo lock da escrita, então os dois não se intercalam. O feedback sai só se reverteu.
+export async function releaseCandidateDecision(candidate: DuplicateCandidate, decision: DuplicateDecision, feedbackId: string | null): Promise<boolean> {
+  const pendingClaim = decision === 'update_existing' && isReimportArchivedCandidate(candidate);
+  const reverted = await db.transaction().execute(async (trx) => {
+    if (pendingClaim) {
+      const pair = await trx.selectFrom('discord_parse_cases').select('draft_id').where('id', '=', candidate.candidate_parse_case_id as string).executeTakeFirst();
+      if (pair?.draft_id) await lockReimportClaim(trx, pair.draft_id, candidate.table_id);
+    }
+    const results = await trx
+      .updateTable('table_duplicate_candidates')
+      .set({
+        status: 'candidate',
+        reviewed_by: candidate.reviewed_by,
+        reviewed_at: candidate.reviewed_at,
+        updated_at: new Date(),
+        ...(pendingClaim ? { signals_json: sql`signals_json - ${CLAIM_PENDING_KEY}` } : {}),
+      })
+      .where('id', '=', candidate.id)
+      .where('status', '=', decision)
+      .where(sql<boolean>`(NOT ${pendingClaim} OR (signals_json ->> ${CLAIM_PENDING_KEY}) = 'true')`)
+      .where(sql<boolean>`(NOT EXISTS (
+        SELECT 1 FROM discord_parse_cases pc JOIN discord_import_table_drafts d ON d.id = pc.draft_id
+         WHERE pc.id = table_duplicate_candidates.candidate_parse_case_id AND d.status = 'synced'))`)
+      .execute();
+    return results.some((r) => Number(r.numUpdatedRows) > 0);
+  });
+  if (reverted && feedbackId) await db.deleteFrom('discord_parse_feedback').where('id', '=', feedbackId).execute();
+  return reverted;
 }
 
 // Efeito real da reimportação: "Confirmar duplicata" descarta o rascunho pelo fluxo de rejeição
@@ -360,6 +407,10 @@ router.patch('/table-duplicate-candidates/:id', authMiddleware, async (req: Requ
       .where('id', '=', req.params.id)
       .executeTakeFirst();
     if (!existing) return res.status(404).json({ error: 'Candidato de duplicata não encontrado.' });
+    // O admin decidiu sobre outro tipo de candidato (o sync pode ter trocado o kind): não aplica nada.
+    if (parsed.data.expected_kind !== undefined && parsed.data.expected_kind !== currentCandidateKind(existing)) {
+      return res.status(409).json({ error: 'O tipo deste candidato mudou desde que foi aberto. Atualize a lista.' });
+    }
     // Rascunho que saiu da fila: a lista já não mostra o candidato; decidir daria 422 no efeito.
     if (existing.status === 'candidate' && existing.candidate_parse_case_id && !(await isParseCaseDraftInQueue(existing.candidate_parse_case_id))) {
       return res.status(409).json({ error: 'Rascunho desta duplicata já saiu da fila.' });
