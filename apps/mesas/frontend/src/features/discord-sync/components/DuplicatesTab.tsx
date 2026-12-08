@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import type { DuplicateCandidate, DuplicateCandidateDecision } from '../types';
 import { listTableDuplicateCandidates, type TableDuplicateCandidate } from '../../admin/api/tableDuplicatesApi';
+import { tableDuplicateStatusLabel } from '../../admin/utils/tableDuplicateStatus';
 
 interface DuplicatesTabProps {
   readonly draftId: string;
@@ -19,13 +20,6 @@ const matchKindLabel: Record<DuplicateCandidate['match_kind'], string> = {
 };
 
 const statusLabel: Record<DuplicateCandidate['status'], string> = {
-  candidate: 'Aguardando revisão',
-  confirmed_duplicate: 'Confirmada como duplicata',
-  rejected_duplicate: 'Rejeitada (não é duplicata)',
-  update_existing: 'Marcada p/ atualizar existente',
-};
-
-const tableStatusLabel: Record<TableDuplicateCandidate['status'], string> = {
   candidate: 'Aguardando revisão',
   confirmed_duplicate: 'Confirmada como duplicata',
   rejected_duplicate: 'Rejeitada (não é duplicata)',
@@ -147,7 +141,7 @@ export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplica
                 {candidate.table_status === 'draft' && <span className="rounded-full bg-cyan-500/20 px-2 py-0.5 text-xs text-cyan-200">não publicada</span>}
                 {candidate.table_archived_at && <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-white/60">arquivada</span>}
                 <span className="text-white/50 text-xs">score: {(candidate.score * 100).toFixed(0)}%</span>
-                <span className="text-white/50 text-xs">{tableStatusLabel[candidate.status]}</span>
+                <span className="text-white/50 text-xs">{tableDuplicateStatusLabel[candidate.status]}</span>
               </div>
               {candidate.status === 'candidate' && (
                 onOpenTableDuplicates

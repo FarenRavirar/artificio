@@ -206,7 +206,8 @@ function currentCandidateKind(candidate: DuplicateCandidate): 'reimport_archived
 }
 
 // Reimportação de mensagem já arquivada (kind marcado pelo sync): a decisão tem efeito real.
-// Demais candidatos: só status.
+// Demais candidatos: só status. "Confirmar duplicata" neles NÃO descarta o rascunho (decisão do mantenedor,
+// 2026-12-08, depois do smoke no beta: manter como está; o descarte é manual).
 function isReimportArchivedCandidate(candidate: DuplicateCandidate): boolean {
   return currentCandidateKind(candidate) === 'reimport_archived';
 }
