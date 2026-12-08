@@ -5,6 +5,7 @@ import importRouter from './import.js';
 import { db } from '../../db/index.js';
 import { importDiscordChatExporterJson } from '../../discord/chatExporterImportService.js';
 import { reparseOneMessage } from './utils.js';
+import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
 
 vi.mock('../../db', () => ({
   db: {
@@ -30,6 +31,10 @@ vi.mock('./utils', () => ({
   buildContentIndex: vi.fn(() => new Map()),
   reparseOneMessage: vi.fn(),
   recordImportRun: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('../../services/duplicateScanTrigger', () => ({
+  triggerTableDuplicateScan: vi.fn(async () => undefined),
 }));
 
 vi.mock('./preview', () => ({
@@ -124,6 +129,39 @@ describe('POST /import-json/reparse batching (DEB-058-XX)', () => {
     expect(response.body.data.total).toBe(800);
     expect(response.body.data.reparsed).toBe(800);
     expect(response.body.data.truncated).toBe(false);
+  });
+
+  it('dispara o scan de duplicatas quando o reparse só descarta (rascunho existente sai do conjunto)', async () => {
+    mockReparseOne.mockResolvedValue('discarded');
+    const responses = [[fakeMessage('d-1')], []];
+    let call = 0;
+    mockDb.selectFrom.mockImplementation(() => chain({
+      execute: vi.fn().mockResolvedValue(responses[call++] ?? []),
+    }));
+
+    const response = await request(makeApp())
+      .post('/import-json/reparse')
+      .send({});
+
+    expect(response.body.data.discarded).toBe(1);
+    expect(response.body.data.reparsed).toBe(0);
+    expect(triggerTableDuplicateScan).toHaveBeenCalledWith('reparse');
+  });
+
+  it('não dispara scan quando o reparse só ignora mensagem', async () => {
+    mockReparseOne.mockResolvedValue('ignored');
+    const responses = [[fakeMessage('i-1')], []];
+    let call = 0;
+    mockDb.selectFrom.mockImplementation(() => chain({
+      execute: vi.fn().mockResolvedValue(responses[call++] ?? []),
+    }));
+
+    const response = await request(makeApp())
+      .post('/import-json/reparse')
+      .send({});
+
+    expect(response.body.data.ignored).toBe(1);
+    expect(triggerTableDuplicateScan).not.toHaveBeenCalled();
   });
 
   it('stops at the safety cap and reports truncated=true when pending never drops below batch size', async () => {

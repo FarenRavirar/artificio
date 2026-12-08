@@ -1,5 +1,5 @@
 import { syncDraftToTable } from '../discord/syncHelpers.js';
-import type { SyncDraftCoreConfig } from '../discord/syncHelpers.js';
+import type { SyncDraftCoreConfig, SyncDraftOptions } from '../discord/syncHelpers.js';
 
 export interface SyncResult {
   tableId: string;
@@ -31,7 +31,8 @@ export const inboxSyncConfig: SyncDraftCoreConfig = {
 
 export async function syncImportDraftToTable(
   draftId: string,
-  adminDisplayName?: string
+  adminDisplayName?: string,
+  options: SyncDraftOptions = {},
 ): Promise<SyncResult> {
-  return syncDraftToTable(draftId, inboxSyncConfig, adminDisplayName);
+  return syncDraftToTable(draftId, inboxSyncConfig, adminDisplayName, options);
 }

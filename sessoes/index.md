@@ -4,6 +4,7 @@ Formato: `AA-MM-DD_N_<modulo>_<escopo>.md`. `N` = sequencial do dia. Sessões en
 
 | Sessão | Data | Módulo | Escopo | Estado |
 |---|---|---|---|---|
+| `26-11-27_1_mesas_autoria-anuncio-e-parser-vtt` | 2026-11-27 | mesas | Divulgação por terceiro não distinguida do mestre; divulgador exibido como "mestre responsável" e no anúncio copiado; "Importar texto" identifica Discord/VTT errado | aberta · só registro, sem investigação |
 | `26-11-26_1_mesas_sync-gm-name-dia-a-definir` | 2026-11-26 | mesas | 500 no sync de rascunho (nome do mestre com um code point) e dia "a definir" não reconhecido pelo parser | aberta · aguarda deploy e smoke |
 | `26-11-07_2_mesas_adicionar-sistema-feedback` | 2026-11-07 | mesas (frontend) + catalog-ui | Dois defeitos no editor: erro de Sistema não recebe foco/rolagem porque `selectedSystemId` não existe no DOM; modal de sugestão abre atrás do editor (`z-50` contra `z-index: 60`), impedindo envio | aberta · diagnóstico read-only e solução propostos · nenhuma alteração de runtime |
 | `26-11-07_1_governanca_codex-harness-paridade` | 2026-11-07 | governança/ferramentas | Paridade operacional Claude Code → Codex: hooks compartilhados, RTK, Caveman `ultra`, anti-compactação, MCPs e skills; remoção dos remanescentes ativos de `codebase-memory` e Headroom | concluída · `/hooks`: `PreToolUse 9/9`, `Stop 3/3` · testes 9/9 arquivos, 200/200 casos · `codex doctor`: zero falhas |

@@ -3,6 +3,7 @@ import { db } from '../../db/index.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import type { DiscordImportDraftStatus } from '../../discord/index.js';
 import { syncDiscordDraftToTable, DiscordDraftSyncValidationError, DraftNotFoundError, DraftStateError } from '../../discord/index.js';
+import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
 
 const router = Router();
 
@@ -20,6 +21,7 @@ router.post('/drafts/:id/sync', requireAdmin, async (req: Request, res: Response
     }
 
     const result = await syncDiscordDraftToTable(req.params.id);
+    await triggerTableDuplicateScan('sync');
     return res.json({ data: result });
   } catch (error: unknown) {
     if (error instanceof DraftNotFoundError) {
@@ -58,6 +60,7 @@ router.post('/sync-ready', requireAdmin, async (req: Request, res: Response) => 
       }
     }
 
+    if (results.synced > 0) await triggerTableDuplicateScan('sync-ready');
     return res.json({ data: results });
   } catch (error: unknown) {
     console.error('[POST /admin/discord/sync-ready]', error);

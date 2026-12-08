@@ -7,6 +7,8 @@ import { loadCommunicationPlatformsForParser, loadScenariosForParser, loadSystem
 import { requireAdmin } from '../../middleware/auth.js';
 import type { DiscordImportMessage } from '../../db/types.js';
 import { ensureSystemSuggestionForDraft, normalizeSourceChannelType, sendDiscordFetchError, parseDiscordMessage, reconcileTerminalDraft } from './utils.js';
+import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
+import { parseActionFromNormalizedStatus, recordDraftParseCase } from '../../discord/parseLearning.js';
 
 const router = Router();
 
@@ -58,7 +60,9 @@ async function createOrUpdateDraftFromMessage(
     return 'draft';
   }
 
+  let draftId: string;
   if (existingDraft) {
+    draftId = existingDraft.id;
     await db
       .updateTable('discord_import_table_drafts')
       .set({
@@ -72,7 +76,7 @@ async function createOrUpdateDraftFromMessage(
       .where('id', '=', existingDraft.id)
       .execute();
   } else {
-    await db
+    const inserted = await db
       .insertInto('discord_import_table_drafts')
       .values({
         discord_message_id: message.id,
@@ -83,13 +87,23 @@ async function createOrUpdateDraftFromMessage(
         status: normalized.status,
         review_notes: null,
       })
-      .execute();
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    draftId = inserted.id;
   }
   // REV-077: terminal já tratado acima; aqui só drafts não-terminais ou novos
   await db.updateTable('discord_import_messages')
     .set({ status: 'parsed', parse_error: null, updated_at: new Date() })
     .where('id', '=', message.id)
     .execute();
+  // Sem este caso o rascunho fica fora do scan de duplicatas (ele parte de discord_parse_cases).
+  await recordDraftParseCase({
+    message,
+    draftId,
+    deterministicResult: parsed,
+    finalResult: normalized.draft,
+    finalAction: parseActionFromNormalizedStatus(normalized.status),
+  });
 
   await ensureSystemSuggestionForDraft(
     normalized.draft,
@@ -191,6 +205,7 @@ router.post('/fetch', requireAdmin, async (req: Request, res: Response) => {
       .execute();
 
     const parse = await parsePendingMessagesForSource(source_id, since, until, req.user?.userId);
+    await triggerTableDuplicateScan('fetch');
     return res.json({ data: { ...result, parse } });
   } catch (error: unknown) {
     return sendDiscordFetchError(res, error);
@@ -231,6 +246,7 @@ router.post('/sources/:sourceId/reingest-force', requireAdmin, async (req: Reque
       .execute();
 
     const parse = await parsePendingMessagesForSource(source.id, since, until, req.user?.userId);
+    await triggerTableDuplicateScan('reingest-force');
     return res.json({ data: { deleted: Number(deleted.numDeletedRows ?? 0), ...result, parse } });
   } catch (error: unknown) {
     return sendDiscordFetchError(res, error);

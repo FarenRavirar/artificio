@@ -6,7 +6,7 @@ import { db } from '../../db/index.js';
 import { validateReparseMessageIds, buildContentIndex, reparseOneMessage, recordImportRun } from './utils.js';
 import { uploadJsonFile } from './preview.js';
 import { loadCommunicationPlatformsForParser, loadScenariosForParser, loadSystemsForParser, loadVttPlatformsForParser } from '../../discord/shared.js';
-import { scanTableDuplicateCandidates } from '../../services/tableDuplicateDetection.js';
+import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
 
 const router = Router();
 
@@ -21,13 +21,13 @@ function respondImportError(res: Response, error: unknown): void {
 }
 
 // REV-016: helper de sucesso (DRY — elimina duplicação entre POST / e POST /file)
-function respondImportSuccess(
+async function respondImportSuccess(
   res: Response,
   result: { total: number; inserted: number; updated: number; ignored: number; failed: number },
   userId: string | undefined,
   autoParse?: { total: number; parsed: number; discarded: number; ignored: number; errors: number },
   truncationWarning?: string,
-): void {
+): Promise<void> {
   recordImportRun({
     sourceKind: 'discord_chat_exporter_json' as const,
     totalMessages: result.total,
@@ -42,11 +42,10 @@ function respondImportSuccess(
   // importação. Dispara fire-and-forget (não atrasa a resposta HTTP) só quando
   // o parser efetivamente criou/atualizou draft; scan é full-scan (compara
   // todas mesas ativas + drafts pendentes), sem sentido rodar em import vazio.
-  if ((autoParse?.parsed ?? 0) > 0) {
-    scanTableDuplicateCandidates().catch((err: unknown) => {
-      console.error('[import-json] scan de duplicatas pós-import falhou', err instanceof Error ? err.message : err);
-    });
-  }
+  // Descarte também conta: rascunho existente vira rejected e sai do conjunto que o scan compara.
+  // Awaited: a resposta só sai com o scan commitado, então a lista já mostra o par. Falha do scan
+  // só loga (o trigger não lança); o import já está commitado e não é desfeito.
+  if ((autoParse?.parsed ?? 0) + (autoParse?.discarded ?? 0) > 0) await triggerTableDuplicateScan('json-import');
   res.json({
     data: {
       total: result.total,
@@ -290,6 +289,8 @@ router.post('/reparse', requireAdmin, async (req: Request, res: Response) => {
       }
     }
 
+    // Descarte (discardParsedMessage) rejeita o rascunho existente e tira o caso do scan: sem scan, o par ficaria pendente.
+    if (reparsed > 0 || discarded > 0) await triggerTableDuplicateScan('reparse');
     return res.json({
       data: {
         total,

@@ -9,6 +9,9 @@ import { authGet, authPut } from '../../../services/apiClient';
 // valor de activeTab precisa ser mutável para exercitar as abas Bruto/Normalizado
 // (cópia de JSON, R11). vi.hoisted garante a init antes das factories de vi.mock.
 const mockActiveTab = vi.hoisted(() => ({ current: 'editor' as string }));
+// Estado sujo e confirmação controláveis: a guarda de descarte precisa ser observável.
+const mockDirty = vi.hoisted(() => ({ current: false }));
+const mockConfirm = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 
 vi.mock('react-hot-toast', () => ({
   default: { success: vi.fn(), error: vi.fn() },
@@ -19,8 +22,18 @@ vi.mock('../../../services/apiClient', () => ({
   authPut: vi.fn(),
 }));
 
+vi.mock('../../admin/api/tableDuplicatesApi', () => ({
+  listTableDuplicateCandidates: vi.fn().mockResolvedValue([
+    {
+      id: 'cand-1', score: 0.9, signals_json: {}, status: 'candidate',
+      table_id: 'table-1', table_slug: 'mesa-1', table_title: 'Mesa pendente',
+      candidate_draft_id: 'draft-1',
+    },
+  ]),
+}));
+
 vi.mock('@artificio/ui', () => ({
-  useConfirm: () => ({ confirm: vi.fn().mockResolvedValue(true) }),
+  useConfirm: () => ({ confirm: mockConfirm }),
 }));
 
 vi.mock('./DraftEditorTab', () => ({
@@ -37,7 +50,7 @@ vi.mock('../useDraftForm', () => ({
       cover_url: '', cover_url_source: '', cover_quality: '',
     },
     updateForm: vi.fn(),
-    dirty: false,
+    dirty: mockDirty.current,
     systems: [],
     systemsLoading: false,
     missingFields: [],
@@ -476,5 +489,60 @@ describe('DiscordDraftPreview', () => {
         expect(writeText).toHaveBeenCalledWith(JSON.stringify({ clean: 'payload-normalizado' }, null, 2));
       });
     });
+  });
+});
+
+// Link "Decidir em Possíveis duplicatas": a guarda de descarte roda antes de navegar.
+describe('DiscordDraftPreview: navegação para Possíveis duplicatas com alterações não salvas', () => {
+  const duplicateApi: DraftApiOperations = {
+    ...mockApi,
+    listDuplicateCandidates: vi.fn().mockResolvedValue([]),
+    resolveDuplicateCandidate: vi.fn(),
+  };
+
+  function renderWithLink(onOpenTableDuplicates: () => void) {
+    return render(
+      <DiscordDraftPreview
+        draft={mockDraft}
+        onUpdate={vi.fn()}
+        onClose={vi.fn()}
+        api={duplicateApi}
+        onOpenTableDuplicates={onOpenTableDuplicates}
+      />,
+    );
+  }
+
+  beforeEach(() => {
+    mockDirty.current = false;
+    mockActiveTab.current = 'duplicates';
+    mockConfirm.mockReset().mockResolvedValue(true);
+  });
+
+  it('sem alterações não salvas navega sem pedir confirmação', async () => {
+    const onOpen = vi.fn();
+    renderWithLink(onOpen);
+    fireEvent.click(await screen.findByRole('button', { name: 'Decidir em Possíveis duplicatas' }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(mockConfirm).not.toHaveBeenCalled();
+  });
+
+  it('com alterações não salvas, "manter" cancela a navegação', async () => {
+    mockDirty.current = true;
+    mockConfirm.mockResolvedValue(false);
+    const onOpen = vi.fn();
+    renderWithLink(onOpen);
+    fireEvent.click(await screen.findByRole('button', { name: 'Decidir em Possíveis duplicatas' }));
+    await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('com alterações não salvas, "Descartar" confirma e só então navega', async () => {
+    mockDirty.current = true;
+    mockConfirm.mockResolvedValue(true);
+    const onOpen = vi.fn();
+    renderWithLink(onOpen);
+    fireEvent.click(await screen.findByRole('button', { name: 'Decidir em Possíveis duplicatas' }));
+    await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1));
+    expect(mockConfirm).toHaveBeenCalledTimes(1);
   });
 });

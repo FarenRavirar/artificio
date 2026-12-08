@@ -197,6 +197,15 @@ function parseDuplicateCandidates(value: unknown): DuplicateCandidate[] {
   return parsed.data;
 }
 
+// Badge da lista de rascunhos: falha de formato lança aqui, para o .catch do chamador cair no fallback.
+const draftDuplicateCountsSchema = z.array(z.object({ draft_id: z.string(), count: z.number() }));
+
+function parseDraftDuplicateCounts(value: unknown): Array<{ draft_id: string; count: number }> {
+  const parsed = draftDuplicateCountsSchema.safeParse(value);
+  if (!parsed.success) throw new Error('Contagem de duplicatas de rascunho em formato inesperado.');
+  return parsed.data;
+}
+
 function parseDuplicateCandidate(value: unknown): DuplicateCandidate {
   const parsed = duplicateCandidateSchema.safeParse(value);
   if (!parsed.success) throw new Error('Candidato de duplicata em formato inesperado.');
@@ -639,6 +648,9 @@ export const discordSyncApi = {
 
   listDuplicateCandidates: async (draftId: string) =>
     parseDuplicateCandidates(await apiFetch<unknown>(`/drafts/${draftId}/duplicates`)),
+
+  listDraftDuplicateCounts: async () =>
+    parseDraftDuplicateCounts(await apiFetch<unknown>('/drafts/duplicate-counts')),
 
   resolveDuplicateCandidate: async (candidateId: string, status: DuplicateCandidateDecision) =>
     parseDuplicateCandidate(await apiFetch<unknown>(`/duplicate-candidates/${candidateId}`, { method: 'PATCH', body: JSON.stringify({ status }) })),

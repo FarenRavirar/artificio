@@ -1,6 +1,8 @@
 import { sql } from 'kysely';
 import { db } from '../db/index.js';
 import type { DiscordParseCase } from '../db/types.js';
+import { draftPairKey, loadDecidedDraftPairKeys } from '../services/tableDuplicateDetection.js';
+import { lockTableDuplicateScan } from '../services/tableDuplicateScanLock.js';
 
 export type RetrievedExampleGroup =
   | 'duplicate_candidates'
@@ -236,9 +238,10 @@ export async function loadRetrievalContextForCurrent(current: RetrievalCurrentCa
       ) AS has_discard_feedback
     FROM discord_parse_cases candidate
     WHERE candidate.id <> ${current.id}
-      AND (candidate.draft_id IS NULL OR ${current.draft_id} IS NULL OR candidate.draft_id <> ${current.draft_id})
-      AND (candidate.discord_message_id IS NULL OR ${current.discord_message_id} IS NULL OR candidate.discord_message_id <> ${current.discord_message_id})
-      AND (candidate.import_message_id IS NULL OR ${current.import_message_id} IS NULL OR candidate.import_message_id <> ${current.import_message_id})
+      -- Parâmetro em IS NULL precisa de tipo explícito: sem ::uuid o Postgres não infere (42P18) e a query inteira falha.
+      AND (candidate.draft_id IS NULL OR ${current.draft_id}::uuid IS NULL OR candidate.draft_id <> ${current.draft_id})
+      AND (candidate.discord_message_id IS NULL OR ${current.discord_message_id}::uuid IS NULL OR candidate.discord_message_id <> ${current.discord_message_id})
+      AND (candidate.import_message_id IS NULL OR ${current.import_message_id}::uuid IS NULL OR candidate.import_message_id <> ${current.import_message_id})
       AND (
         candidate.raw_hash = ${current.raw_hash}
         OR candidate.normalized_hash = ${current.normalized_hash}
@@ -285,24 +288,51 @@ export async function persistDuplicateCandidatesForCase(parseCaseId: string): Pr
     const context = await loadRetrievalContext(parseCaseId);
     if (!context) return;
 
-    for (const candidate of context.duplicate_candidates.slice(0, 10)) {
-      await db
-        .insertInto('discord_duplicate_candidates')
-        .values({
+    const candidateIds = context.duplicate_candidates.slice(0, 10).map((candidate) => candidate.id);
+    const candidateRows = candidateIds.length > 0
+      ? await db.selectFrom('discord_parse_cases').select(['id', 'draft_id']).where('id', 'in', candidateIds).execute()
+      : [];
+    const draftOfCase = new Map(candidateRows.map((row) => [row.id, row.draft_id]));
+
+    // Reparse grava parse_case novo para o mesmo rascunho: o UNIQUE por case não barra o par já
+    // decidido. Pula candidato cujo par de rascunhos já tem decisão (qualquer case, qualquer sentido).
+    // Leitura de decisões e insert na mesma transação, sob o lock do scan: decisão que entra
+    // entre a leitura e o insert não pode ser reaberta por este caso.
+    await db.transaction().execute(async (trx) => {
+      await lockTableDuplicateScan(trx);
+      const caseRow = await trx.selectFrom('discord_parse_cases').select('draft_id').where('id', '=', parseCaseId).executeTakeFirst();
+      const decidedKeys = await loadDecidedDraftPairKeys(trx);
+
+      // Um insert em lote (no máximo 10 linhas, parse_case_id distintos) em vez de um por candidato:
+      // o onConflict lê o sinal de hash exato de cada linha via excluded, então o resultado é o mesmo.
+      const rows = context.duplicate_candidates.slice(0, 10)
+        .filter((candidate) => {
+          const candidateDraftId = draftOfCase.get(candidate.id) ?? null;
+          return !(caseRow?.draft_id && candidateDraftId && decidedKeys.has(draftPairKey(caseRow.draft_id, candidateDraftId)));
+        })
+        .map((candidate) => ({
           parse_case_id: parseCaseId,
           candidate_case_id: candidate.id,
           score: candidate.score,
           signals_json: candidate.signals,
-        })
+        }));
+      if (rows.length === 0) return;
+      await trx
+        .insertInto('discord_duplicate_candidates')
+        .values(rows)
         .onConflict((oc) =>
-          oc.columns(['parse_case_id', 'candidate_case_id']).doUpdateSet({
-            score: candidate.score,
-            signals_json: candidate.signals,
+          oc.columns(['parse_case_id', 'candidate_case_id']).doUpdateSet((eb) => ({
+            score: eb.ref('excluded.score'),
+            // Linha do scan de rascunhos mantém 'draft_scan' (participação do scan) e ganha 'parser_exact'
+            // (evidência do parser). Sem a primeira o scan não a reconhece; sem a segunda o scan a sobrescreve.
+            signals_json: sql`excluded.signals_json || (case when discord_duplicate_candidates.signals_json->>'source' = 'draft_scan' then '{"source":"draft_scan","parser_exact":true}'::jsonb else '{}'::jsonb end)`,
             updated_at: new Date(),
-          }),
+          }))
+            // Linha do scan de rascunhos (source 'draft_scan') só é trocada por sinal de hash exato (da linha proposta).
+            .where(sql<boolean>`discord_duplicate_candidates.signals_json->>'source' is distinct from 'draft_scan' or coalesce((excluded.signals_json->>'raw_hash_exact')::boolean, false) or coalesce((excluded.signals_json->>'normalized_hash_exact')::boolean, false)`),
         )
         .execute();
-    }
+    });
   } catch (error: unknown) {
     console.error('[persistDuplicateCandidatesForCase]', error instanceof Error ? error.message : 'unknown error');
   }
