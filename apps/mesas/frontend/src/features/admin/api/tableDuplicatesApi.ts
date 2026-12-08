@@ -12,10 +12,13 @@ const candidateSchema = z.object({
   table_slug: z.string(),
   table_title: z.string(),
   table_archived_at: z.string().nullable().optional(),
+  // 'draft' = mesa sincronizada não publicada: sem página pública, então o painel não linka.
+  table_status: z.string().nullable().optional(),
   candidate_table_id: z.string().nullable().optional(),
   candidate_table_slug: z.string().nullable().optional(),
   candidate_table_title: z.string().nullable().optional(),
   candidate_table_archived_at: z.string().nullable().optional(),
+  candidate_table_status: z.string().nullable().optional(),
   candidate_parse_case_id: z.string().nullable().optional(),
   candidate_draft_id: z.string().nullable().optional(),
   candidate_draft_payload: z.unknown().nullable().optional(),

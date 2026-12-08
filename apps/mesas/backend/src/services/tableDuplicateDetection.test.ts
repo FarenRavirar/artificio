@@ -23,6 +23,74 @@ const base = {
   sourceUrl: null,
 };
 
+// Descrições no formato que o parser grava: título na primeira linha, depois o corpo (medido com
+// parseDiscordAnnouncement em mensagens "Título\nMestre: X\nSistema: D&D 5e\nTexto"). Mestre fictício.
+const GM = ['name:gm ficticio alfa'];
+const smoke = (id: string, title: string, description: string) => ({
+  id, title, description: `${title}\n${description}`, systemId: 'sys-dnd', sourceUrl: null, gmKeys: GM,
+});
+const SMOKE_BODY_V2 = 'Sessão de teste para smoke, versão 2. Vagas: 4. Gratuita.';
+const SMOKE_BODY_TYPO = 'Venha jogar conosco uma história curta de experiência, iniciantes bem-vindos. Gratuita.';
+const SMOKE_BODY_SAIL = 'Campanha naval com motins, mapas rasgados e um capitão desaparecido. Vagas: 6.';
+const aventura = smoke('a', 'SMOKE357 Aventura Teste', SMOKE_BODY_V2);
+
+describe('scoreTableDuplicate — mesmo mestre (descrição quase idêntica e erro de digitação)', () => {
+  it('avisa mesma descrição com título totalmente diferente, mesmo mestre', () => {
+    const result = scoreTableDuplicate(aventura, smoke('b', 'SMOKE357 Crônicas do Ensaio', SMOKE_BODY_V2));
+    expect(result.score).toBeGreaterThanOrEqual(0.75);
+    expect(result.signals.same_gm_description).toBe(true);
+  });
+
+  it('avisa título com erro de digitação e descrição reescrita, mesmo mestre', () => {
+    const result = scoreTableDuplicate(aventura, smoke('c', 'SMOKE357 Aventra Tste', SMOKE_BODY_TYPO));
+    expect(result.score).toBeGreaterThanOrEqual(0.75);
+    expect(result.signals.same_gm_title_typo).toBe(true);
+  });
+
+  it('não avisa mesmo mestre com título e descrição diferentes', () => {
+    const result = scoreTableDuplicate(aventura, smoke('p', 'SMOKE357 Piratas do Sal', SMOKE_BODY_SAIL));
+    expect(result.score).toBeLessThan(0.75);
+    expect(result.signals.same_gm_description).toBe(false);
+    expect(result.signals.same_gm_title_typo).toBe(false);
+  });
+
+  it('não avisa descrição igual de mestres diferentes', () => {
+    const other = { ...smoke('b', 'SMOKE357 Crônicas do Ensaio', SMOKE_BODY_V2), gmKeys: ['name:outro mestre'] };
+    expect(scoreTableDuplicate(aventura, other).score).toBeLessThan(0.75);
+  });
+
+  it('não avisa descrição genérica curta, mesmo mestre', () => {
+    const left = smoke('a', 'SMOKE357 Aventura Teste', 'Vagas: 4. Gratuita.');
+    const right = smoke('b', 'SMOKE357 Crônicas do Ensaio', 'Vagas: 4. Gratuita.');
+    expect(scoreTableDuplicate(left, right).signals.same_gm_description).toBe(false);
+  });
+
+  it('não avisa erro de digitação com três palavras diferentes', () => {
+    const result = scoreTableDuplicate(
+      { ...aventura, title: 'Aventura Teste Longa' }, { ...aventura, id: 'b', title: 'Aventra Tste Lnga' },
+    );
+    expect(result.signals.same_gm_title_typo).toBe(false);
+  });
+
+  it('nunca avisa série (marcador numérico, romano ou letra) mesmo com mesma descrição e mesmo mestre', () => {
+    const pairs: Array<[string, string]> = [
+      ['Mesa 1', 'Mesa 2'],
+      ['Parte I', 'Parte II'],
+      ['Turma A', 'Turma B'],
+    ];
+    for (const [left, right] of pairs) {
+      const result = scoreTableDuplicate(smoke('a', left, SMOKE_BODY_V2), smoke('b', right, SMOKE_BODY_V2));
+      expect(result.score, `${left} x ${right}`).toBeLessThan(0.75);
+    }
+  });
+
+  it('reconhece série sem número: marcador diferente, resto igual', () => {
+    expect(isNumberedSeries('Parte I', 'Parte II')).toBe(true);
+    expect(isNumberedSeries('Turma A', 'Turma B')).toBe(true);
+    expect(isNumberedSeries('Aventura Teste', 'Aventra Tste')).toBe(false);
+  });
+});
+
 describe('tableDuplicateDetection', () => {
   it('normaliza acentos e caixa na similaridade', () => {
     expect(textSimilarity('Máscaras de Nyarlathotep', 'mascaras de nyarlathotep')).toBe(1);
