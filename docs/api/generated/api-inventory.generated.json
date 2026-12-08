@@ -2902,7 +2902,7 @@
       "method": "PATCH",
       "path": "/api/v1/admin/discord/drafts/:id",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 335,
+      "line": 312,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2929,7 +2929,7 @@
       "method": "GET",
       "path": "/api/v1/admin/discord/drafts/:id/duplicates",
       "sourceFile": "apps/mesas/backend/src/routes/discord/duplicates.ts",
-      "line": 114,
+      "line": 115,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2938,7 +2938,7 @@
       "method": "POST",
       "path": "/api/v1/admin/discord/drafts/:id/refresh-image",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 359,
+      "line": 336,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2947,7 +2947,7 @@
       "method": "POST",
       "path": "/api/v1/admin/discord/drafts/:id/reparse",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 375,
+      "line": 352,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2956,7 +2956,7 @@
       "method": "POST",
       "path": "/api/v1/admin/discord/drafts/:id/restore",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 442,
+      "line": 420,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2983,7 +2983,7 @@
       "method": "GET",
       "path": "/api/v1/admin/discord/drafts/duplicate-counts",
       "sourceFile": "apps/mesas/backend/src/routes/discord/duplicates.ts",
-      "line": 86,
+      "line": 87,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -2992,7 +2992,7 @@
       "method": "DELETE",
       "path": "/api/v1/admin/discord/drafts/rejected",
       "sourceFile": "apps/mesas/backend/src/routes/discord/drafts.ts",
-      "line": 271,
+      "line": 248,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3010,7 +3010,7 @@
       "method": "PATCH",
       "path": "/api/v1/admin/discord/duplicate-candidates/:id",
       "sourceFile": "apps/mesas/backend/src/routes/discord/duplicates.ts",
-      "line": 150,
+      "line": 151,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3019,7 +3019,7 @@
       "method": "POST",
       "path": "/api/v1/admin/discord/fetch",
       "sourceFile": "apps/mesas/backend/src/routes/discord/fetch.ts",
-      "line": 160,
+      "line": 173,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3145,7 +3145,7 @@
       "method": "POST",
       "path": "/api/v1/admin/discord/messages/:id/parse",
       "sourceFile": "apps/mesas/backend/src/routes/discord/messageParse.ts",
-      "line": 9,
+      "line": 10,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3325,7 +3325,7 @@
       "method": "POST",
       "path": "/api/v1/admin/discord/sources/:sourceId/reingest-force",
       "sourceFile": "apps/mesas/backend/src/routes/discord/fetch.ts",
-      "line": 203,
+      "line": 216,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3577,7 +3577,7 @@
       "method": "PATCH",
       "path": "/api/v1/admin/table-duplicate-candidates/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 184,
+      "line": 277,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3586,7 +3586,7 @@
       "method": "GET",
       "path": "/api/v1/admin/tables",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 383,
+      "line": 426,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3595,7 +3595,7 @@
       "method": "DELETE",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 435,
+      "line": 478,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3604,7 +3604,7 @@
       "method": "GET",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 410,
+      "line": 453,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3613,7 +3613,7 @@
       "method": "PUT",
       "path": "/api/v1/admin/tables/:id",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 323,
+      "line": 366,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3622,7 +3622,7 @@
       "method": "POST",
       "path": "/api/v1/admin/tables/auto-archive",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 29,
+      "line": 30,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3631,7 +3631,7 @@
       "method": "POST",
       "path": "/api/v1/admin/tables/batch",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 68,
+      "line": 69,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3640,7 +3640,7 @@
       "method": "GET",
       "path": "/api/v1/admin/tables/duplicates",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 152,
+      "line": 155,
       "confidence": "high",
       "kind": "express-route"
     },
@@ -3649,7 +3649,7 @@
       "method": "POST",
       "path": "/api/v1/admin/tables/duplicates/scan",
       "sourceFile": "apps/mesas/backend/src/routes/adminTables.ts",
-      "line": 141,
+      "line": 144,
       "confidence": "high",
       "kind": "express-route"
     },

@@ -5,11 +5,13 @@ import adminTablesRoutes from '../adminTables.js';
 import { db } from '../../db/index.js';
 import { syncDiscordDraftToTable } from '../../discord/syncDiscordDraftToTable.js';
 import { syncImportDraftToTable } from '../../inbox/syncImportDraftToTable.js';
+import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
 
-// Chain fake de Kysely: métodos devolvem o próprio builder; execute* devolvem os valores dados.
+// Chain fake de Kysely: métodos devolvem o próprio builder (vi.fn, para inspecionar argumentos);
+// executeTakeFirst devolve `first`, execute devolve `rows`.
 function chain(first?: unknown, rows: unknown = []) {
   const builder: Record<string, unknown> = {};
-  for (const method of ['selectAll', 'select', 'innerJoin', 'where', 'set', 'returningAll', 'values', 'onConflict', 'orderBy', 'limit']) {
+  for (const method of ['selectAll', 'select', 'innerJoin', 'where', 'set', 'returningAll', 'returning', 'values', 'onConflict', 'orderBy', 'limit', 'forUpdate']) {
     builder[method] = vi.fn(() => builder);
   }
   builder.execute = vi.fn(async () => rows);
@@ -17,8 +19,10 @@ function chain(first?: unknown, rows: unknown = []) {
   return builder;
 }
 
+type FakeChain = ReturnType<typeof chain>;
+
 vi.mock('../../db/index.js', () => ({
-  db: { selectFrom: vi.fn(), updateTable: vi.fn(), insertInto: vi.fn(), transaction: vi.fn() },
+  db: { selectFrom: vi.fn(), updateTable: vi.fn(), insertInto: vi.fn(), deleteFrom: vi.fn(), transaction: vi.fn() },
 }));
 
 vi.mock('../../middleware/auth.js', () => ({
@@ -27,6 +31,10 @@ vi.mock('../../middleware/auth.js', () => ({
     next();
   },
   requireAdmin: (req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
+}));
+
+vi.mock('../../services/duplicateScanTrigger.js', () => ({
+  triggerTableDuplicateScan: vi.fn(async () => undefined),
 }));
 
 vi.mock('../../discord/syncDiscordDraftToTable.js', async (importOriginal) => ({
@@ -51,79 +59,104 @@ const reimportCandidate = {
   candidate_parse_case_id: 'case-1',
   score: 1,
   signals_json: { kind: 'reimport_archived', draft_id: 'draft-1' },
+  reviewed_by: null,
+  reviewed_at: null,
 };
 
-// Trx usada pela transação do PATCH: UPDATE do candidato (returningAll) e INSERT do feedback.
-function setupTransaction(updatedRow: unknown) {
+// Trx da reivindicação: UPDATE do candidato (returningAll) e INSERT do feedback (returning id).
+// Cada updateTable fica guardado por tabela, para o teste inspecionar set()/where().
+function setupTransaction(opts: { candidateRow: unknown; feedbackId?: string }) {
+  const updates: Record<string, FakeChain[]> = {};
   const trx = {
-    updateTable: vi.fn(() => chain(updatedRow)),
-    insertInto: vi.fn(() => chain()),
+    updateTable: vi.fn((table: string) => {
+      const builder = chain(table === 'table_duplicate_candidates' ? opts.candidateRow : undefined);
+      (updates[table] ??= []).push(builder);
+      return builder;
+    }),
+    insertInto: vi.fn(() => chain(opts.feedbackId ? { id: opts.feedbackId } : undefined)),
   };
   vi.mocked(db.transaction).mockReturnValue({ execute: (fn: (t: unknown) => Promise<unknown>) => fn(trx) } as never);
-  return trx;
+  return { trx, updates };
 }
 
-function mockCandidateAndDraft(draft: { draft_id: string; discord_message_id: string | null }) {
+// Sequência de selectFrom da rota: 1) candidato, 2) alvo (parse case x rascunho), nessa ordem.
+function mockCandidateAndTarget(target: { draft_id: string; discord_message_id: string | null }) {
+  const targetBuilder = chain(target);
   vi.mocked(db.selectFrom)
-    .mockReturnValueOnce(chain(reimportCandidate) as never)   // table_duplicate_candidates
-    .mockReturnValueOnce(chain(draft) as never);              // discord_parse_cases x drafts
+    .mockReturnValueOnce(chain(reimportCandidate) as never)
+    .mockReturnValueOnce(targetBuilder as never);
+  return targetBuilder;
 }
 
 describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de mesa arquivada)', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    vi.mocked(db.updateTable).mockImplementation(() => chain() as never);
+    vi.mocked(db.deleteFrom).mockImplementation(() => chain() as never);
   });
 
-  it('"Confirmar duplicata" descarta o rascunho e não toca na mesa arquivada', async () => {
-    mockCandidateAndDraft({ draft_id: 'draft-1', discord_message_id: 'm1' });
-    const updateCalls: string[] = [];
-    vi.mocked(db.updateTable).mockImplementation(((table: string) => { updateCalls.push(table); return chain(); }) as never);
-    const trx = setupTransaction({ ...reimportCandidate, status: 'confirmed_duplicate', score: 1 });
+  it('"Confirmar duplicata" descarta o rascunho alvo pelo fluxo de rejeição e não toca na mesa arquivada', async () => {
+    const targetBuilder = mockCandidateAndTarget({ draft_id: 'draft-1', discord_message_id: 'm1' });
+    const { trx, updates } = setupTransaction({
+      candidateRow: { ...reimportCandidate, status: 'confirmed_duplicate' },
+      feedbackId: 'fb-1',
+    });
 
     const res = await request(app)
       .patch('/api/v1/admin/table-duplicate-candidates/cand-1')
       .send({ status: 'confirmed_duplicate' });
 
     expect(res.status).toBe(200);
-    expect(updateCalls).toEqual(['discord_import_table_drafts']);
-    expect(updateCalls).not.toContain('tables');
-    expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
+    expect(res.body.data.status).toBe('confirmed_duplicate');
+    // Alvo: parse case da decisão, e não outro.
+    expect(targetBuilder.where).toHaveBeenCalledWith('pc.id', '=', 'case-1');
+    // Decisão gravada como 'confirmed_duplicate' na linha do candidato.
     expect(trx.updateTable).toHaveBeenCalledWith('table_duplicate_candidates');
+    expect(updates.table_duplicate_candidates[0].set).toHaveBeenCalledWith(expect.objectContaining({ status: 'confirmed_duplicate' }));
+    // Rascunho alvo: status rejected, filtrado pelo id do rascunho (não pela mesa).
+    expect(updates.discord_import_table_drafts[0].set).toHaveBeenCalledWith(expect.objectContaining({ status: 'rejected' }));
+    expect(updates.discord_import_table_drafts[0].where).toHaveBeenCalledWith('id', 'in', ['draft-1']);
+    // Mesa arquivada intocada.
+    expect(db.updateTable).not.toHaveBeenCalledWith('tables');
+    expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
+    expect(triggerTableDuplicateScan).toHaveBeenCalledTimes(1);
   });
 
   it('"Atualizar existente" aplica a reimportação na mesa arquivada, com a opção explícita', async () => {
-    mockCandidateAndDraft({ draft_id: 'draft-1', discord_message_id: 'm1' });
+    mockCandidateAndTarget({ draft_id: 'draft-1', discord_message_id: 'm1' });
     vi.mocked(syncDiscordDraftToTable).mockResolvedValue({ tableId: 'table-archived', created: false });
-    setupTransaction({ ...reimportCandidate, status: 'update_existing' });
+    const { updates } = setupTransaction({ candidateRow: { ...reimportCandidate, status: 'update_existing' } });
 
     const res = await request(app)
       .patch('/api/v1/admin/table-duplicate-candidates/cand-1')
       .send({ status: 'update_existing' });
 
     expect(res.status).toBe(200);
+    expect(updates.table_duplicate_candidates[0].set).toHaveBeenCalledWith(expect.objectContaining({ status: 'update_existing' }));
     expect(syncDiscordDraftToTable).toHaveBeenCalledWith('draft-1', { acceptArchivedUpdate: true });
     expect(syncImportDraftToTable).not.toHaveBeenCalled();
+    expect(triggerTableDuplicateScan).toHaveBeenCalledTimes(1);
   });
 
-  it('"Atualizar existente" em rascunho do inbox usa o sync do inbox, com a mesma opção', async () => {
-    mockCandidateAndDraft({ draft_id: 'draft-1', discord_message_id: null });
+  it('"Atualizar existente" em rascunho do inbox usa o sync do inbox com o nome do admin', async () => {
+    mockCandidateAndTarget({ draft_id: 'draft-1', discord_message_id: null });
     vi.mocked(syncImportDraftToTable).mockResolvedValue({ tableId: 'table-archived', created: false });
-    setupTransaction({ ...reimportCandidate, status: 'update_existing' });
+    setupTransaction({ candidateRow: { ...reimportCandidate, status: 'update_existing' } });
 
     const res = await request(app)
       .patch('/api/v1/admin/table-duplicate-candidates/cand-1')
       .send({ status: 'update_existing' });
 
     expect(res.status).toBe(200);
-    expect(syncImportDraftToTable).toHaveBeenCalledWith('draft-1', undefined, { acceptArchivedUpdate: true });
+    expect(syncImportDraftToTable).toHaveBeenCalledWith('draft-1', 'Admin Teste', { acceptArchivedUpdate: true });
     expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
   });
 
-  it('"Atualizar existente" que falha (ex.: rascunho não está ready) devolve 422 e não grava a decisão', async () => {
-    mockCandidateAndDraft({ draft_id: 'draft-1', discord_message_id: 'm1' });
+  it('efeito que falha: devolve 422, volta o candidato para candidate e apaga o feedback inserido', async () => {
+    mockCandidateAndTarget({ draft_id: 'draft-1', discord_message_id: 'm1' });
     const { DraftStateError } = await import('../../discord/syncHelpers.js');
     vi.mocked(syncDiscordDraftToTable).mockRejectedValue(new DraftStateError('Draft draft-1 precisa estar com status ready antes de sincronizar.'));
-    const trx = setupTransaction(null);
+    setupTransaction({ candidateRow: { ...reimportCandidate, status: 'update_existing' }, feedbackId: 'fb-1' });
 
     const res = await request(app)
       .patch('/api/v1/admin/table-duplicate-candidates/cand-1')
@@ -131,21 +164,57 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
 
     expect(res.status).toBe(422);
     expect(res.body.error).toContain('status ready');
-    expect(trx.updateTable).not.toHaveBeenCalled();
+    // Reversão: candidato volta a 'candidate' (só se ainda estava na decisão tentada) e o feedback sai.
+    const releaseUpdate = vi.mocked(db.updateTable).mock.results[0]?.value as FakeChain;
+    expect(db.updateTable).toHaveBeenCalledWith('table_duplicate_candidates');
+    expect(releaseUpdate.set).toHaveBeenCalledWith(expect.objectContaining({ status: 'candidate' }));
+    expect(releaseUpdate.where).toHaveBeenCalledWith('status', '=', 'update_existing');
+    expect(db.deleteFrom).toHaveBeenCalledWith('discord_parse_feedback');
+    const deleteBuilder = vi.mocked(db.deleteFrom).mock.results[0]?.value as FakeChain;
+    expect(deleteBuilder.where).toHaveBeenCalledWith('id', '=', 'fb-1');
+    expect(triggerTableDuplicateScan).not.toHaveBeenCalled();
   });
 
-  it('"Não é duplicata" só registra: rascunho e mesa ficam como estão', async () => {
-    mockCandidateAndDraft({ draft_id: 'draft-1', discord_message_id: 'm1' });
-    const updateCalls: string[] = [];
-    vi.mocked(db.updateTable).mockImplementation(((table: string) => { updateCalls.push(table); return chain(); }) as never);
-    setupTransaction({ ...reimportCandidate, status: 'rejected_duplicate' });
+  it('candidato já resolvido: 409 na reivindicação, sem nenhum efeito', async () => {
+    const selectSpy = vi.mocked(db.selectFrom).mockReturnValueOnce(chain(reimportCandidate) as never);
+    const { trx } = setupTransaction({ candidateRow: undefined });
+
+    const res = await request(app)
+      .patch('/api/v1/admin/table-duplicate-candidates/cand-1')
+      .send({ status: 'update_existing' });
+
+    expect(res.status).toBe(409);
+    expect(selectSpy).toHaveBeenCalledTimes(1);
+    expect(trx.insertInto).not.toHaveBeenCalled();
+    expect(db.updateTable).not.toHaveBeenCalled();
+    expect(db.deleteFrom).not.toHaveBeenCalled();
+    expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
+    expect(syncImportDraftToTable).not.toHaveBeenCalled();
+    expect(triggerTableDuplicateScan).not.toHaveBeenCalled();
+  });
+
+  it('"Não é duplicata" só registra: grava rejected_duplicate e feedback not_duplicate, sem tocar rascunho nem mesa', async () => {
+    mockCandidateAndTarget({ draft_id: 'draft-1', discord_message_id: 'm1' });
+    const { trx, updates } = setupTransaction({
+      candidateRow: { ...reimportCandidate, status: 'rejected_duplicate' },
+      feedbackId: 'fb-1',
+    });
 
     const res = await request(app)
       .patch('/api/v1/admin/table-duplicate-candidates/cand-1')
       .send({ status: 'rejected_duplicate' });
 
     expect(res.status).toBe(200);
-    expect(updateCalls).toEqual([]);
+    expect(updates.table_duplicate_candidates[0].set).toHaveBeenCalledWith(expect.objectContaining({ status: 'rejected_duplicate' }));
+    const feedbackInsert = trx.insertInto.mock.results[0]?.value as FakeChain;
+    expect(trx.insertInto).toHaveBeenCalledWith('discord_parse_feedback');
+    expect(feedbackInsert.values).toHaveBeenCalledWith(expect.objectContaining({
+      parse_case_id: 'case-1',
+      feedback_type: 'not_duplicate',
+      scope_json: { table_duplicate_candidate_id: 'cand-1' },
+    }));
+    expect(updates.discord_import_table_drafts).toBeUndefined();
+    expect(db.updateTable).not.toHaveBeenCalled();
     expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
     expect(syncImportDraftToTable).not.toHaveBeenCalled();
   });

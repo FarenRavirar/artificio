@@ -7,6 +7,8 @@ interface DuplicatesTabProps {
   readonly draftId: string;
   readonly listDuplicateCandidates: (draftId: string) => Promise<DuplicateCandidate[]>;
   readonly resolveDuplicateCandidate: (candidateId: string, status: DuplicateCandidateDecision) => Promise<DuplicateCandidate>;
+  /** Avisa o pai após decisão registrada, para recarregar o badge de duplicatas da lista. */
+  readonly onResolved?: () => void;
 }
 
 const matchKindLabel: Record<DuplicateCandidate['match_kind'], string> = {
@@ -43,13 +45,18 @@ function signalBadges(signals: Record<string, unknown>): string[] {
 
 // Duas fontes: pares rascunho x rascunho/parser (decisão aqui) e pares com mesa (só leitura;
 // a decisão é tomada em /gestao/mesas/duplicatas, mesmo badge da lista de rascunhos).
-export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplicateCandidate }: DuplicatesTabProps) {
+export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplicateCandidate, onResolved }: DuplicatesTabProps) {
   const [state, setState] = useState<{
     draftId: string;
     candidates: DuplicateCandidate[] | null;
     error: string | null;
   }>({ draftId, candidates: null, error: null });
-  const [tableState, setTableState] = useState<{ draftId: string; items: TableDuplicateCandidate[] }>({ draftId, items: [] });
+  // items null = busca de mesas em voo ou com erro; os dois estados são separados para o empty state.
+  const [tableState, setTableState] = useState<{
+    draftId: string;
+    items: TableDuplicateCandidate[] | null;
+    error: string | null;
+  }>({ draftId, items: null, error: null });
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -75,11 +82,15 @@ export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplica
     listTableDuplicateCandidates()
       .then((data) => {
         if (cancelled) return;
-        setTableState({ draftId, items: data.filter((c) => c.candidate_draft_id === draftId) });
+        setTableState({ draftId, items: data.filter((c) => c.candidate_draft_id === draftId), error: null });
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (cancelled) return;
-        setTableState({ draftId, items: [] });
+        setTableState({
+          draftId,
+          items: null,
+          error: err instanceof Error ? err.message : 'Erro ao buscar pares com mesa.',
+        });
       });
     return () => { cancelled = true; };
   }, [draftId]);
@@ -93,6 +104,7 @@ export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplica
         candidates: (prev.candidates ?? []).map((c) => (c.id === candidateId ? updated : c)),
       }));
       toast.success('Decisão registrada.');
+      onResolved?.();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Erro ao registrar decisão.');
     } finally {
@@ -100,41 +112,47 @@ export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplica
     }
   };
 
-  const tableItems = tableState.draftId === draftId ? tableState.items : [];
-  const tableSection = tableItems.length > 0 && (
-    <div className="space-y-2">
-      {tableItems.map((candidate) => (
-        <div key={candidate.id} className="rounded-lg border border-white/10 bg-white/5 p-3">
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-orange-300">{candidate.table_title}</span>
-            {candidate.table_archived_at && <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-white/60">arquivada</span>}
-            <span className="text-white/50 text-xs">score: {(candidate.score * 100).toFixed(0)}%</span>
-            <span className="text-white/50 text-xs">{tableStatusLabel[candidate.status]}</span>
-          </div>
-          {candidate.status === 'candidate' && (
-            <a className="mt-2 inline-block text-xs text-cyan-300 underline" href="/gestao/mesas/duplicatas">Decidir em Possíveis duplicatas</a>
-          )}
+  const tableItems = tableState.draftId === draftId && tableState.items ? tableState.items : [];
+  const tableLoading = tableState.draftId !== draftId || (tableState.items === null && tableState.error === null);
+  const tableError = tableState.draftId === draftId ? tableState.error : null;
+  const candidates = state.draftId === draftId ? state.candidates : null;
+  const candidatesError = state.draftId === draftId ? state.error : null;
+  const candidatesLoading = state.draftId !== draftId || (state.candidates === null && state.error === null);
+  const tableSection = (
+    <>
+      {tableLoading && <p className="text-white/50 text-sm">Buscando pares com mesa...</p>}
+      {tableError && <p className="text-red-300 text-sm" role="alert">{tableError}</p>}
+      {tableItems.length > 0 && (
+        <div className="space-y-2">
+          {tableItems.map((candidate) => (
+            <div key={candidate.id} className="rounded-lg border border-white/10 bg-white/5 p-3">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="text-orange-300">{candidate.table_title}</span>
+                {candidate.table_archived_at && <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-white/60">arquivada</span>}
+                <span className="text-white/50 text-xs">score: {(candidate.score * 100).toFixed(0)}%</span>
+                <span className="text-white/50 text-xs">{tableStatusLabel[candidate.status]}</span>
+              </div>
+              {candidate.status === 'candidate' && (
+                <a className="mt-2 inline-block text-xs text-cyan-300 underline" href="/gestao/mesas/duplicatas">Decidir em Possíveis duplicatas</a>
+              )}
+            </div>
+          ))}
         </div>
-      ))}
-    </div>
+      )}
+    </>
   );
 
-  const isLoading = state.draftId !== draftId || state.candidates === null && state.error === null;
-  if (isLoading) return <p className="text-white/50 text-sm">Buscando candidatos de duplicata...</p>;
-  if (state.error) return <p className="text-red-300 text-sm" role="alert">{state.error}</p>;
-  if (!state.candidates || state.candidates.length === 0) {
-    return (
-      <div className="space-y-3">
-        {tableSection}
-        {!tableSection && <p className="text-white/50 text-sm">Nenhum candidato de duplicata encontrado para este draft.</p>}
-      </div>
-    );
-  }
+  // Estado vazio só com as duas buscas concluídas com sucesso e sem resultado.
+  const showEmpty = !candidatesLoading && !candidatesError && !tableLoading && !tableError
+    && (candidates ?? []).length === 0 && tableItems.length === 0;
 
   return (
     <div className="space-y-3">
       {tableSection}
-      {state.candidates.map((candidate) => {
+      {candidatesLoading && <p className="text-white/50 text-sm">Buscando candidatos de duplicata...</p>}
+      {candidatesError && <p className="text-red-300 text-sm" role="alert">{candidatesError}</p>}
+      {showEmpty && <p className="text-white/50 text-sm">Nenhum candidato de duplicata encontrado para este draft.</p>}
+      {(candidates ?? []).map((candidate) => {
         const badges = signalBadges(candidate.signals);
         const isPending = candidate.status === 'candidate';
         return (

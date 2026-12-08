@@ -136,10 +136,29 @@ query_schema_migrations() {
   local db_user="$3"
   local db_name="$4"
 
+  local exists="" out=""
+
+  # Banco novo sem a tabela = ledger vazio (legitimo; o runner cria a tabela logo depois).
+  # Falha da consulta NAO vira ledger vazio: senao todo disco aparece como pendente e o drift some.
   # shellcheck disable=SC2046
-  docker compose $(compose_project_flag) -f "$compose_file" exec -T "$db_service" \
-    psql -U "$db_user" -d "$db_name" -tAc "SELECT migration_name FROM schema_migrations ORDER BY migration_name" \
-    < /dev/null 2>/dev/null || true
+  if ! exists="$(docker compose $(compose_project_flag) -f "$compose_file" exec -T "$db_service" \
+    psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -tAc "SELECT to_regclass('schema_migrations') IS NOT NULL" \
+    < /dev/null)"; then
+    echo "::error::Falha ao consultar existencia de schema_migrations em $db_name." >&2
+    return 1
+  fi
+  if [[ "$exists" != "t" ]]; then
+    return 0
+  fi
+
+  # shellcheck disable=SC2046
+  if ! out="$(docker compose $(compose_project_flag) -f "$compose_file" exec -T "$db_service" \
+    psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -tAc "SELECT migration_name FROM schema_migrations ORDER BY migration_name" \
+    < /dev/null)"; then
+    echo "::error::Falha ao consultar schema_migrations em $db_name." >&2
+    return 1
+  fi
+  printf '%s\n' "$out"
 }
 
 list_pending_by_set_diff() {
@@ -150,7 +169,8 @@ list_pending_by_set_diff() {
   local migrations_dir="$5"
 
   local in_db
-  in_db=$(query_schema_migrations "$compose_file" "$db_service" "$db_user" "$db_name")
+  # `|| return 1` explicito: set -e nao propaga falha de funcao chamada em `if !` ou `$(...)`.
+  in_db=$(query_schema_migrations "$compose_file" "$db_service" "$db_user" "$db_name") || return 1
 
   local on_disk
   if [[ -d "$migrations_dir" ]]; then
@@ -163,7 +183,7 @@ list_pending_by_set_diff() {
   local to_apply=()
 
   for db_mig in $in_db; do
-    if ! echo "$on_disk" | grep -Fxq "$db_mig"; then
+    if ! grep -Fxq "$db_mig" <<< "$on_disk"; then
       echo "DRIFT ERROR: banco possui migration ausente no disco: $db_mig" >&2
       fail_drift=1
     fi
@@ -174,7 +194,7 @@ list_pending_by_set_diff() {
   fi
 
   for file in $on_disk; do
-    if ! echo "$in_db" | grep -Fxq "$file"; then
+    if ! grep -Fxq "$file" <<< "$in_db"; then
       to_apply+=("$file")
     fi
   done

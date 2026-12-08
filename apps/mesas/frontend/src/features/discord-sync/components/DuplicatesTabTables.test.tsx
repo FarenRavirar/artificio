@@ -56,4 +56,44 @@ describe('DuplicatesTab: pares com mesa (só leitura)', () => {
     expect(screen.getByText('arquivada')).toBeInTheDocument();
     expect(screen.queryByText('Outra mesa')).not.toBeInTheDocument();
   });
+
+  it('erro na busca de candidatos não esconde os pares com mesa', async () => {
+    listMock.mockResolvedValue([tableCandidate({ table_title: 'Mesa visível', candidate_draft_id: 'draft-1' })]);
+    render(
+      <DuplicatesTab
+        draftId="draft-1"
+        listDuplicateCandidates={vi.fn().mockRejectedValue(new Error('falha nos candidatos'))}
+        resolveDuplicateCandidate={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('Mesa visível')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('falha nos candidatos');
+    expect(screen.queryByText('Nenhum candidato de duplicata encontrado para este draft.')).not.toBeInTheDocument();
+  });
+
+  it('não mostra "nenhum candidato" enquanto a busca de mesas está em voo', async () => {
+    listMock.mockReturnValue(new Promise<TableDuplicateCandidate[]>(() => {}));
+    render(
+      <DuplicatesTab
+        draftId="draft-1"
+        listDuplicateCandidates={vi.fn().mockResolvedValue([])}
+        resolveDuplicateCandidate={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('Buscando pares com mesa...')).toBeInTheDocument();
+    expect(screen.queryByText('Nenhum candidato de duplicata encontrado para este draft.')).not.toBeInTheDocument();
+  });
+
+  it('erro na busca de mesas vira alerta e não mostra "nenhum candidato"', async () => {
+    listMock.mockRejectedValue(new Error('falha nas mesas'));
+    render(
+      <DuplicatesTab
+        draftId="draft-1"
+        listDuplicateCandidates={vi.fn().mockResolvedValue([])}
+        resolveDuplicateCandidate={vi.fn()}
+      />,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('falha nas mesas');
+    expect(screen.queryByText('Nenhum candidato de duplicata encontrado para este draft.')).not.toBeInTheDocument();
+  });
 });

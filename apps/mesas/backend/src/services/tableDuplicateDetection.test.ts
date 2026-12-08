@@ -1,4 +1,4 @@
-import { buildDraftCandidates, buildDraftPairCandidates, buildTableCandidates, draftPairKey, isNumberedSeries, scoreTableDuplicate, textSimilarity, titleKey } from './tableDuplicateDetection.js';
+import { buildDraftCandidates, buildDraftPairCandidates, buildTableCandidates, chunkRows, draftPairKey, INSERT_BATCH_SIZE, isNumberedSeries, scoreTableDuplicate, textSimilarity, titleKey } from './tableDuplicateDetection.js';
 
 // Linhas no formato de ActiveTableRow. Títulos são de aventuras públicas; GM é fictício.
 function row(overrides: Partial<Parameters<typeof buildTableCandidates>[0][number]['left']> & { id: string; title: string }) {
@@ -142,6 +142,16 @@ describe('tableDuplicateDetection', () => {
       expect(out[0]?.signals_json.source).toBe('draft_scan');
     });
 
+    it('divulgador igual com mestres diferentes não casa (GM é raw_gm_name ?? author_name, uma chave só)', () => {
+      const withAuthor = (caseId: string, rawGm: string) => ({
+        parse_case_id: caseId,
+        draft_id: `draft-${caseId}`,
+        normalized_payload: { table: { title: 'Miasma - RPG', description: '', raw_gm_name: rawGm }, source: { author_name: 'Divulgador' } },
+        parsed_payload: null,
+      });
+      expect(buildDraftPairCandidates([withAuthor('case-a', 'Mestre A'), withAuthor('case-b', 'Mestre B')])).toEqual([]);
+    });
+
     it('não casa rascunhos de séries numeradas', () => {
       const out = buildDraftPairCandidates([
         draftRow('case-a', 'Noites em Boston (Mesa 1)', 'Mestre E'),
@@ -171,6 +181,16 @@ describe('tableDuplicateDetection', () => {
       const rowsAfterReparse = [draftRow('case-a2', 'Miasma - RPG', 'Mestre E'), draftRow('case-b', 'Miasma - RPG', 'Mestre E')]
         .map((r) => ({ ...r, draft_id: r.parse_case_id === 'case-a2' ? 'draft-case-a' : r.draft_id }));
       expect(buildDraftPairCandidates(rowsAfterReparse, decided)).toEqual([]);
+    });
+  });
+
+  describe('fatiamento dos INSERTs em lotes (limite de 65535 parâmetros)', () => {
+    it('divide em lotes de INSERT_BATCH_SIZE sem perder nem repetir linha', () => {
+      const rows = Array.from({ length: INSERT_BATCH_SIZE * 2 + 1 }, (_, index) => index);
+      const chunks = chunkRows(rows);
+      expect(chunks.map((chunk) => chunk.length)).toEqual([INSERT_BATCH_SIZE, INSERT_BATCH_SIZE, 1]);
+      expect(chunks.flat()).toEqual(rows);
+      expect(chunkRows([])).toEqual([]);
     });
   });
 

@@ -127,4 +127,20 @@ describe('DuplicatesTab', () => {
     (resolveSecondRequest as unknown as (value: DuplicateCandidate[]) => void)([]);
     expect(await screen.findByText('Nenhum candidato de duplicata encontrado para este draft.')).toBeInTheDocument();
   });
+
+  it('avisa o pai (onResolved) depois de decisão registrada', async () => {
+    const onResolved = vi.fn();
+    render(
+      <DuplicatesTab
+        draftId="draft-1"
+        listDuplicateCandidates={vi.fn().mockResolvedValue([baseCandidate])}
+        resolveDuplicateCandidate={vi.fn().mockResolvedValue({ ...baseCandidate, status: 'rejected_duplicate' })}
+        onResolved={onResolved}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Não é duplicata' }));
+
+    await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+  });
 });

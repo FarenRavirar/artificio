@@ -6,13 +6,14 @@ import { TableRepository } from '../repositories/tableRepository.js';
 import { autoArchiveStaleTables, AUTO_ARCHIVE_AFTER_DAYS } from '../services/tableArchiving.js';
 import { logActivity } from '../services/activityLogger.js';
 import { triggerMetaScrapeOnPublish } from '../services/metaScrapeClient.js';
-import type { TableStatus, TablesTable } from '../db/types.js';
-import type { Updateable } from 'kysely';
+import type { TableDuplicateCandidatesTable, TableStatus, TablesTable } from '../db/types.js';
+import type { Selectable, Updateable } from 'kysely';
 import { z } from 'zod';
 import { scanTableDuplicateCandidates } from '../services/tableDuplicateDetection.js';
+import { triggerTableDuplicateScan } from '../services/duplicateScanTrigger.js';
 import { syncDiscordDraftToTable, DiscordDraftSyncValidationError } from '../discord/syncDiscordDraftToTable.js';
 import { syncImportDraftToTable, DraftSyncValidationError } from '../inbox/syncImportDraftToTable.js';
-import { DraftStateError } from '../discord/syncHelpers.js';
+import { DraftStateError, rejectDraftsWithFeedback } from '../discord/syncHelpers.js';
 
 const router = Router();
 
@@ -128,6 +129,8 @@ router.post('/tables/batch', authMiddleware, async (req: Request, res: Response)
       summary: `${action === 'archive' ? 'Arquivamento' : 'Desarquivamento'} em lote: ${result.length} mesa(s).`,
       metadata: { count: result.length, ids },
     });
+    // Arquivar/desarquivar muda o alvo do scan (mesa arquivada entra como alvo de rascunho).
+    await triggerTableDuplicateScan('tables-batch');
     return res.json({ data: { updated: result.length } });
   } catch (error: unknown) {
     console.error('[POST /admin/tables/batch]', error);
@@ -181,6 +184,96 @@ const duplicateDecisionSchema = z.object({
   status: z.enum(['confirmed_duplicate', 'rejected_duplicate', 'update_existing']),
 });
 
+type DuplicateCandidate = Selectable<TableDuplicateCandidatesTable>;
+type DuplicateDecision = z.infer<typeof duplicateDecisionSchema>['status'];
+
+// Reimportação de mensagem já arquivada (kind marcado pelo sync): a decisão tem efeito real.
+// Demais candidatos: só status.
+function isReimportArchivedCandidate(candidate: DuplicateCandidate): boolean {
+  const signals = candidate.signals_json as Record<string, unknown> | null;
+  return signals?.kind === 'reimport_archived';
+}
+
+// Achado bot review PR #159: filtrar por status='candidate' na própria
+// transação evita decisão concorrente duplicada (TOCTOU entre o SELECT
+// acima e este UPDATE); 409 sinaliza "já resolvido" sem criar feedback.
+// Reivindica antes de qualquer efeito: quem perde a corrida recebe 409 com nada aplicado.
+// Feedback entra na mesma transação, para a reversão conseguir apagá-lo pelo id devolvido.
+async function claimCandidateDecision(candidate: DuplicateCandidate, decision: DuplicateDecision, adminUserId: string | null) {
+  return db.transaction().execute(async (trx) => {
+    const row = await trx
+      .updateTable('table_duplicate_candidates')
+      .set({ status: decision, reviewed_by: adminUserId, reviewed_at: new Date(), updated_at: new Date() })
+      .where('id', '=', candidate.id)
+      .where('status', '=', 'candidate')
+      .returningAll()
+      .executeTakeFirst();
+    if (!row) return null;
+
+    let feedbackId: string | null = null;
+    if (candidate.candidate_parse_case_id) {
+      const feedback = await trx
+        .insertInto('discord_parse_feedback')
+        .values({
+          parse_case_id: candidate.candidate_parse_case_id,
+          draft_id: null,
+          feedback_type: decision === 'rejected_duplicate' ? 'not_duplicate' : 'duplicate',
+          field: null,
+          before_value: { table_id: candidate.table_id, previous_status: candidate.status },
+          after_value: { table_id: candidate.table_id, status: decision },
+          reason: null,
+          scope_json: { table_duplicate_candidate_id: candidate.id },
+          admin_user_id: adminUserId,
+        })
+        .returning('id')
+        .executeTakeFirst();
+      feedbackId = feedback?.id ?? null;
+    }
+    return { row, feedbackId };
+  });
+}
+
+// Desfaz a reivindicação quando um efeito falha: candidato volta a 'candidate' e o feedback sai.
+// Não é uma transação única porque o sync faz upload no Cloudinary e abre transações próprias.
+async function releaseCandidateDecision(candidate: DuplicateCandidate, decision: DuplicateDecision, feedbackId: string | null) {
+  await db
+    .updateTable('table_duplicate_candidates')
+    .set({ status: 'candidate', reviewed_by: candidate.reviewed_by, reviewed_at: candidate.reviewed_at, updated_at: new Date() })
+    .where('id', '=', candidate.id)
+    .where('status', '=', decision)
+    .execute();
+  if (feedbackId) await db.deleteFrom('discord_parse_feedback').where('id', '=', feedbackId).execute();
+}
+
+// Efeito real da reimportação: "Confirmar duplicata" descarta o rascunho pelo fluxo de rejeição
+// compartilhado; "Atualizar existente" aplica o conteúdo na mesa arquivada (sem desarquivar);
+// "Não é duplicata" só registra.
+async function applyReimportDecision(
+  parseCaseId: string,
+  decision: DuplicateDecision,
+  adminUserId: string | null,
+  adminDisplayName: string | undefined,
+): Promise<void> {
+  const target = await db
+    .selectFrom('discord_parse_cases as pc')
+    .innerJoin('discord_import_table_drafts as draft', 'draft.id', 'pc.draft_id')
+    .select(['draft.id as draft_id', 'draft.discord_message_id'])
+    .where('pc.id', '=', parseCaseId)
+    .executeTakeFirst();
+  if (!target) throw new DraftStateError('Rascunho desta decisão não existe mais.');
+
+  if (decision === 'confirmed_duplicate') {
+    await rejectDraftsWithFeedback([target.draft_id], adminUserId, 'duplicate_decision');
+  } else if (decision === 'update_existing') {
+    if (target.discord_message_id) await syncDiscordDraftToTable(target.draft_id, { acceptArchivedUpdate: true });
+    else await syncImportDraftToTable(target.draft_id, adminDisplayName, { acceptArchivedUpdate: true });
+  }
+}
+
+function isDecisionValidationError(error: unknown): error is Error {
+  return error instanceof DraftStateError || error instanceof DiscordDraftSyncValidationError || error instanceof DraftSyncValidationError;
+}
+
 router.patch('/table-duplicate-candidates/:id', authMiddleware, async (req: Request, res: Response) => {
   if (!requireAdminRole(req, res)) return;
   const parsed = duplicateDecisionSchema.safeParse(req.body);
@@ -194,74 +287,24 @@ router.patch('/table-duplicate-candidates/:id', authMiddleware, async (req: Requ
       .executeTakeFirst();
     if (!existing) return res.status(404).json({ error: 'Candidato de duplicata não encontrado.' });
 
-    // Reimportação de mensagem já arquivada (kind marcado pelo sync): a decisão tem efeito real.
-    // "Confirmar duplicata" descarta o rascunho; "Atualizar existente" aplica o conteúdo na mesa
-    // arquivada (sem desarquivar); "Não é duplicata" só registra. Demais candidatos: só status.
-    const signals = existing.signals_json as Record<string, unknown> | null;
-    const reimportParseCaseId = existing.candidate_parse_case_id;
-    if (existing.status === 'candidate' && signals?.kind === 'reimport_archived' && reimportParseCaseId) {
-      const target = await db
-        .selectFrom('discord_parse_cases as pc')
-        .innerJoin('discord_import_table_drafts as draft', 'draft.id', 'pc.draft_id')
-        .select(['draft.id as draft_id', 'draft.discord_message_id'])
-        .where('pc.id', '=', reimportParseCaseId)
-        .executeTakeFirst();
-      if (!target) return res.status(422).json({ error: 'Rascunho desta decisão não existe mais.' });
+    const decision = parsed.data.status;
+    const adminUserId = req.user?.userId ?? null;
+    const claim = await claimCandidateDecision(existing, decision, adminUserId);
+    if (!claim) return res.status(409).json({ error: 'Candidato já foi resolvido.' });
+
+    const parseCaseId = existing.candidate_parse_case_id;
+    if (parseCaseId && isReimportArchivedCandidate(existing)) {
       try {
-        if (parsed.data.status === 'confirmed_duplicate') {
-          await db.updateTable('discord_import_table_drafts')
-            .set({ status: 'rejected', updated_at: new Date() })
-            .where('id', '=', target.draft_id)
-            .where('status', 'not in', ['synced', 'rejected'])
-            .execute();
-        } else if (parsed.data.status === 'update_existing') {
-          if (target.discord_message_id) await syncDiscordDraftToTable(target.draft_id, { acceptArchivedUpdate: true });
-          else await syncImportDraftToTable(target.draft_id, undefined, { acceptArchivedUpdate: true });
-        }
+        await applyReimportDecision(parseCaseId, decision, adminUserId, req.user?.name);
       } catch (error: unknown) {
-        if (error instanceof DraftStateError || error instanceof DiscordDraftSyncValidationError || error instanceof DraftSyncValidationError) {
-          return res.status(422).json({ error: error.message });
-        }
+        await releaseCandidateDecision(existing, decision, claim.feedbackId);
+        if (isDecisionValidationError(error)) return res.status(422).json({ error: error.message });
         throw error;
       }
     }
 
-    const updated = await db.transaction().execute(async (trx) => {
-      // Achado bot review PR #159: filtrar por status='candidate' na própria
-      // transação evita decisão concorrente duplicada (TOCTOU entre o SELECT
-      // acima e este UPDATE); 409 sinaliza "já resolvido" sem criar feedback.
-      const result = await trx
-        .updateTable('table_duplicate_candidates')
-        .set({
-          status: parsed.data.status,
-          reviewed_by: req.user?.userId ?? null,
-          reviewed_at: new Date(),
-          updated_at: new Date(),
-        })
-        .where('id', '=', existing.id)
-        .where('status', '=', 'candidate')
-        .returningAll()
-        .executeTakeFirst();
-
-      if (!result) return null;
-
-      if (existing.candidate_parse_case_id) {
-        await trx.insertInto('discord_parse_feedback').values({
-          parse_case_id: existing.candidate_parse_case_id,
-          draft_id: null,
-          feedback_type: parsed.data.status === 'rejected_duplicate' ? 'not_duplicate' : 'duplicate',
-          field: null,
-          before_value: { table_id: existing.table_id, previous_status: existing.status },
-          after_value: { table_id: existing.table_id, status: parsed.data.status },
-          reason: null,
-          scope_json: { table_duplicate_candidate_id: existing.id },
-          admin_user_id: req.user?.userId ?? null,
-        }).execute();
-      }
-      return result;
-    });
-    if (!updated) return res.status(409).json({ error: 'Candidato já foi resolvido.' });
-    return res.json({ data: { ...updated, score: Number(updated.score) } });
+    await triggerTableDuplicateScan('table-duplicate-decision');
+    return res.json({ data: { ...claim.row, score: Number(claim.row.score) } });
   } catch (error: unknown) {
     console.error('[PATCH /admin/table-duplicate-candidates/:id]', error);
     return res.status(500).json({ error: 'Erro ao resolver candidato de duplicata.' });

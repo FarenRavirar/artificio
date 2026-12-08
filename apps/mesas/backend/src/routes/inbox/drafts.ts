@@ -296,6 +296,7 @@ router.post('/:id/reparse', requireAdmin, async (req: Request, res: Response) =>
 router.post('/:id/restore', requireAdmin, async (req: Request, res: Response) => {
   try {
     const result = await restoreDraft(req.params.id);
+    if (result.status === 200) await triggerTableDuplicateScan('inbox-restore');
     return res.status(result.status).json(result.body);
   } catch (error: unknown) {
     console.error('[POST /api/v1/admin/import/drafts/:id/restore]', error);

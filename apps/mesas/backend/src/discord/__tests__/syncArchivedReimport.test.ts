@@ -41,7 +41,9 @@ describe('reimportação de mensagem de mesa arquivada', () => {
       .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
       .mockReturnValueOnce(row({ id: 'm1' }))
       .mockReturnValueOnce(row({ id: 'table-archived', title: 'Maldição de Strahd', archived_at: new Date('2026-06-01') }))
-      .mockReturnValueOnce(row({ id: 'case-1' }));
+      .mockReturnValueOnce(row({ id: 'case-1' }))
+      // Status da decisão lido depois do upsert: sem decisão ainda, segue o aviso.
+      .mockReturnValueOnce(row({ status: 'candidate' }));
     (db.insertInto as Mock).mockImplementation(() => capture.chain);
 
     const error = await syncDiscordDraftToTable('d1').catch((e: unknown) => e);
@@ -49,7 +51,7 @@ describe('reimportação de mensagem de mesa arquivada', () => {
     expect(error).toBeInstanceOf(ArchivedTableDecisionError);
     expect(error).toBeInstanceOf(DraftStateError);
     expect((error as Error).message).toContain('Maldição de Strahd');
-    expect((error as Error).message).toContain('Nada foi alterado');
+    expect((error as Error).message).toContain('A mesa e o rascunho não foram alterados');
     // Nenhuma escrita em tables nem em drafts: o UPDATE silencioso não roda mais.
     expect(db.updateTable).not.toHaveBeenCalled();
     expect(db.transaction).not.toHaveBeenCalled();
@@ -71,7 +73,50 @@ describe('reimportação de mensagem de mesa arquivada', () => {
 
     const error = await syncDiscordDraftToTable('d1').catch((e: unknown) => e);
 
+    // Chegou à transação de UPDATE da mesa (o mock a interrompe), sem passar pelo aviso.
+    expect(db.transaction).toHaveBeenCalled();
+    expect((error as Error).message).toBe('transação alcançada');
     expect(error).not.toBeInstanceOf(ArchivedTableDecisionError);
     expect(db.insertInto).not.toHaveBeenCalled();
+  });
+
+  it('decisão "Não é duplicata" já gravada: erro claro, sem pedir decisão de novo', async () => {
+    const capture = insertCapture();
+    (db.selectFrom as Mock)
+      .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
+      .mockReturnValueOnce(row({ id: 'm1' }))
+      .mockReturnValueOnce(row({ id: 'table-archived', title: 'Maldição de Strahd', archived_at: new Date('2026-06-01') }))
+      .mockReturnValueOnce(row({ id: 'case-1' }))
+      .mockReturnValueOnce(row({ status: 'rejected_duplicate' }));
+    (db.insertInto as Mock).mockImplementation(() => capture.chain);
+
+    const error = await syncDiscordDraftToTable('d1').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(DraftStateError);
+    expect(error).not.toBeInstanceOf(ArchivedTableDecisionError);
+    expect((error as Error).message).toContain('"Não é duplicata" já foi registrada');
+    expect((error as Error).message).not.toContain('Decida em Duplicatas');
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  it('rascunho sem caso de parse: cria o caso; se não consegue gravar, DraftStateError sem prometer decisão', async () => {
+    const capture = insertCapture();
+    (db.selectFrom as Mock)
+      .mockReturnValueOnce(row({ id: 'd1', status: 'ready', discord_message_id: 'm1', normalized_payload: payload }))
+      .mockReturnValueOnce(row({ id: 'm1' }))
+      .mockReturnValueOnce(row({ id: 'table-archived', title: 'Maldição de Strahd', archived_at: new Date('2026-06-01') }))
+      .mockReturnValueOnce(row(undefined));
+    // Insert do caso falha (chain sem returning): recordParseCase devolve null.
+    (db.insertInto as Mock).mockImplementation(() => capture.chain);
+
+    const error = await syncDiscordDraftToTable('d1').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(DraftStateError);
+    expect(error).not.toBeInstanceOf(ArchivedTableDecisionError);
+    expect((error as Error).message).toContain('não pôde ser registrado');
+    expect((error as Error).message).not.toContain('Decida em Duplicatas');
+    // Nenhuma linha de decisão (candidato) foi inserida, e a mesa não foi alterada.
+    expect(db.insertInto).not.toHaveBeenCalledWith('table_duplicate_candidates');
+    expect(db.updateTable).not.toHaveBeenCalled();
   });
 });

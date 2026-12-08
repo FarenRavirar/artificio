@@ -3,6 +3,7 @@ import { db } from '../../db/index.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import { parseDiscordMessage, ensureSystemSuggestionForDraft } from './utils.js';
 import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
+import { parseActionFromNormalizedStatus, recordDraftParseCase } from '../../discord/parseLearning.js';
 
 const router = Router();
 
@@ -75,6 +76,15 @@ router.post('/:id/parse', requireAdmin, async (req: Request, res: Response) => {
       .set({ status: 'parsed', parse_error: null, updated_at: new Date() })
       .where('id', '=', message.id)
       .execute();
+
+    // Sem este caso o rascunho fica fora do scan de duplicatas (ele parte de discord_parse_cases).
+    await recordDraftParseCase({
+      message,
+      draftId: draft.id,
+      deterministicResult: parsed,
+      finalResult: normalized.draft,
+      finalAction: parseActionFromNormalizedStatus(normalized.status),
+    });
 
     await ensureSystemSuggestionForDraft(
       normalized.draft,

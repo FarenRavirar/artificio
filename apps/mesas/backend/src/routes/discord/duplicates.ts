@@ -5,6 +5,7 @@ import { db } from '../../db/index.js';
 import type { Database, DiscordDuplicateCandidateStatus } from '../../db/types.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import { parseFeedbackContractSchema } from '../../discord/parseLearning.js';
+import { lockTableDuplicateScan } from '../../services/tableDuplicateScanLock.js';
 
 const router = Router();
 
@@ -161,6 +162,18 @@ duplicatesRouter.patch('/:id', requireAdmin, async (req: Request, res: Response)
 
     const reviewedBy = req.user?.userId ?? null;
     const outcome = await db.transaction().execute(async (trx) => {
+      // Mesmo lock do scan: a linha lida abaixo não muda até o commit.
+      await lockTableDuplicateScan(trx);
+      // Sem linha = o scan apagou/reinsere candidatos a cada gatilho, ou já foi decidido: 409, nada muda.
+      const locked = await trx
+        .selectFrom('discord_duplicate_candidates')
+        .select(['id', 'parse_case_id', 'candidate_case_id', 'status'])
+        .where('id', '=', candidate.id)
+        .where('status', '=', 'candidate')
+        .forUpdate()
+        .executeTakeFirst();
+      if (!locked) return 'stale' as const;
+
       // Os dois sentidos (A-B e B-A) recebem a mesma decisão; senão o scan reinsere o sentido oposto.
       // 0 linhas = o scan apagou/reinsere candidatos a cada gatilho: o id sumiu entre leitura e update.
       const updated = await trx
@@ -172,22 +185,23 @@ duplicatesRouter.patch('/:id', requireAdmin, async (req: Request, res: Response)
           updated_at: new Date(),
         })
         .where((eb) => eb.or([
-          eb('id', '=', candidate.id),
+          eb('id', '=', locked.id),
           eb.and([
-            eb('parse_case_id', '=', candidate.candidate_case_id),
-            eb('candidate_case_id', '=', candidate.parse_case_id),
+            eb('parse_case_id', '=', locked.candidate_case_id),
+            eb('candidate_case_id', '=', locked.parse_case_id),
           ]),
         ]))
+        .where('status', '=', 'candidate')
         .executeTakeFirst();
       if (Number(updated.numUpdatedRows) === 0) return 'stale' as const;
 
       const feedback = parseFeedbackContractSchema.parse({
-        parse_case_id: candidate.parse_case_id,
+        parse_case_id: locked.parse_case_id,
         draft_id: null,
         feedback_type: parsed.data.status === 'rejected_duplicate' ? 'not_duplicate' : 'duplicate',
         field: null,
-        before_value: { candidate_case_id: candidate.candidate_case_id, previous_status: candidate.status },
-        after_value: { candidate_case_id: candidate.candidate_case_id, status: parsed.data.status },
+        before_value: { candidate_case_id: locked.candidate_case_id, previous_status: locked.status },
+        after_value: { candidate_case_id: locked.candidate_case_id, status: parsed.data.status },
         reason: null,
         scope_json: { duplicate_candidate_id: candidate.id },
         admin_user_id: reviewedBy,

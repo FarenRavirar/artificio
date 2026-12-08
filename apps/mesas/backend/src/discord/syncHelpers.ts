@@ -8,7 +8,7 @@ import { TableService } from '../services/tableService.js';
 import type { DiscordImageUploadStatus, ImportTableDraft } from './types.js';
 import { uploadDiscordImageToCloudinary } from './uploadDiscordImage.js';
 import { getDiscordBotToken } from './config.js';
-import { extractDraftScope, recordParseFeedback } from './parseLearning.js';
+import { extractDraftScope, parseActionFromDraftStatus, recordDraftParseCase, recordParseFeedback } from './parseLearning.js';
 import { isResolvableUrl } from '../utils/contactUrls.js';
 import { isValidEmail } from '../utils/validation.js';
 import { z } from 'zod';
@@ -30,7 +30,7 @@ export class DraftStateError extends Error {
 // Mensagem de origem já virou mesa arquivada: nada é sobrescrito nem desarquivado antes da decisão do admin.
 export class ArchivedTableDecisionError extends DraftStateError {
   constructor(public readonly tableId: string, tableTitle: string) {
-    super(`A mensagem desta mesa já virou a mesa arquivada "${tableTitle}". Nada foi alterado. Decida em Duplicatas: "Confirmar duplicata" descarta o rascunho; "Atualizar existente" aplica o conteúdo na mesa arquivada (ela continua arquivada); "Não é duplicata" só registra.`);
+    super(`A mensagem desta mesa já virou a mesa arquivada "${tableTitle}". A mesa e o rascunho não foram alterados. Decida em Duplicatas: "Confirmar duplicata" descarta o rascunho; "Atualizar existente" aplica o conteúdo na mesa arquivada (ela continua arquivada); "Não é duplicata" só registra.`);
     this.name = 'ArchivedTableDecisionError';
   }
 }
@@ -585,26 +585,122 @@ export interface SyncDraftCoreConfig {
   ValidationError: new (missingFields: string[]) => Error;
 }
 
-// Decisão de reimportação de mesa arquivada: linha em table_duplicate_candidates (draft x mesa arquivada),
-// com kind marcado para a decisão do admin aplicar o efeito certo. Não sobrescreve decisão já tomada.
-async function recordArchivedReimportCandidate(draftId: string, tableId: string): Promise<void> {
+/**
+ * Descarte de rascunhos (lote do admin e decisão de duplicata): status rejected e fechamento do
+ * shadow na mesma transação; feedback 'discard' depois, um por rascunho. Não toca em sincronizado
+ * nem em já rejeitado.
+ */
+export async function rejectDraftsWithFeedback(draftIds: string[], adminUserId: string | null, reason: string) {
+  // Codex P2 (T-G7) + CodeRabbit: atualizar drafts e fechar o outcome shadow na MESMA transação —
+  // se o fechamento shadow falhar, faz rollback do lote inteiro (evita actual_outcome inconsistente).
+  const drafts = await db.transaction().execute(async (trx) => {
+    const updated = await trx
+      .updateTable('discord_import_table_drafts')
+      .set({ status: 'rejected', updated_at: new Date() })
+      .where('id', 'in', draftIds)
+      .where('status', 'not in', ['synced', 'rejected'])
+      .returningAll()
+      .execute();
+
+    if (updated.length > 0) {
+      await trx
+        .updateTable('discord_shadow_decisions')
+        .set({ actual_outcome: 'rejected', actual_at: new Date() })
+        .where('draft_id', 'in', updated.map((d) => d.id))
+        .where('actual_outcome', 'is', null)
+        .execute();
+    }
+
+    return updated;
+  });
+
+  for (const draft of drafts) {
+    const payload = normalizeDraftPayload(draft.normalized_payload ?? draft.parsed_payload);
+    await recordParseFeedback({
+      draftId: draft.id,
+      feedbackType: 'discard',
+      beforeValue: 'draft',
+      afterValue: 'rejected',
+      reason,
+      scope: extractDraftScope(payload),
+      adminUserId,
+    });
+  }
+  return drafts;
+}
+
+// Caso de parse do rascunho (scan parte de discord_parse_cases). Só grava se não houver nenhum:
+// reparse já grava o seu. Devolve null se a gravação falhou.
+async function ensureDraftParseCase(
+  draft: { id: string; status: string },
+  payload: ImportTableDraft,
+  messageRow: Record<string, unknown>,
+): Promise<string | null> {
   const parseCase = await db
     .selectFrom('discord_parse_cases')
     .select(['id'])
-    .where('draft_id', '=', draftId)
+    .where('draft_id', '=', draft.id)
     .orderBy('created_at', 'desc')
     .limit(1)
     .executeTakeFirst();
-  if (!parseCase) return;
-  const signals = { kind: 'reimport_archived', draft_id: draftId };
+  if (parseCase) return parseCase.id;
+  return recordDraftParseCase({
+    // messageRow é da tabela genérica config.messageTable; recordParseCase só lê campos de identificação e texto.
+    message: messageRow as unknown as Parameters<typeof recordDraftParseCase>[0]['message'],
+    draftId: draft.id,
+    deterministicResult: payload,
+    finalResult: payload,
+    finalAction: parseActionFromDraftStatus(draft.status),
+  });
+}
+
+// Decisão de reimportação de mesa arquivada: linha em table_duplicate_candidates (draft x mesa arquivada),
+// com kind marcado para a decisão do admin aplicar o efeito certo. Não sobrescreve decisão já tomada.
+// Lê o status depois do upsert: só retorna se o admin já escolheu "Atualizar existente"; qualquer
+// outra decisão (ou ausência de decisão) lança erro.
+async function recordArchivedReimportDecision(
+  draft: { id: string; status: string },
+  payload: ImportTableDraft,
+  messageRow: Record<string, unknown>,
+  table: { id: string; title: string },
+): Promise<void> {
+  const parseCaseId = await ensureDraftParseCase(draft, payload, messageRow);
+  if (!parseCaseId) {
+    throw new DraftStateError(`A mensagem desta mesa já virou a mesa arquivada "${table.title}". Nada foi alterado, e o caso não pôde ser registrado. Sincronize de novo.`);
+  }
+
+  const signals = { kind: 'reimport_archived', draft_id: draft.id };
   await db
     .insertInto('table_duplicate_candidates')
-    .values({ table_id: tableId, candidate_parse_case_id: parseCase.id, score: 1, signals_json: signals })
+    .values({ table_id: table.id, candidate_parse_case_id: parseCaseId, score: 1, signals_json: signals })
     .onConflict((oc) => oc.columns(['table_id', 'candidate_parse_case_id']).where('candidate_parse_case_id', 'is not', null)
       .doUpdateSet({ signals_json: signals, updated_at: new Date() })
       .where('table_duplicate_candidates.status', '=', 'candidate'))
     .execute();
+
+  const decision = await db
+    .selectFrom('table_duplicate_candidates')
+    .select(['status'])
+    .where('table_id', '=', table.id)
+    .where('candidate_parse_case_id', '=', parseCaseId)
+    .executeTakeFirst();
+
+  switch (decision?.status) {
+    case 'update_existing':
+      return;
+    case 'confirmed_duplicate':
+      await rejectDraftsWithFeedback([draft.id], null, 'archived_duplicate');
+      throw new DraftStateError(`A mensagem desta mesa já virou a mesa arquivada "${table.title}". A decisão "Confirmar duplicata" já foi registrada: o rascunho foi descartado. Nada foi alterado na mesa.`);
+    case 'rejected_duplicate':
+      throw new DraftStateError(`A mensagem desta mesa já virou a mesa arquivada "${table.title}". A decisão "Não é duplicata" já foi registrada, então o rascunho não sincroniza. Nada foi alterado.`);
+    default:
+      throw new ArchivedTableDecisionError(table.id, table.title);
+  }
 }
+
+// Lançado dentro da transação de UPDATE quando a mesa foi arquivada entre a checagem e o UPDATE:
+// o rollback desfaz tudo que a transação faria antes da checagem.
+class ArchivedRaceError extends Error {}
 
 export async function syncDraftToTable(
   draftId: string,
@@ -669,6 +765,25 @@ export async function syncDraftToTable(
 
   const contacts = extractContacts(payload);
   const schedules = extractSchedules(payload);
+
+  const sourceId = config.getSourceId(messageRow);
+  const sourceUrl = config.getSourceUrl(messageRow);
+
+  const existingTable = await db
+    .selectFrom('tables')
+    .select(['id', 'title', 'archived_at'])
+    .where('source_id', '=', sourceId)
+    .executeTakeFirst();
+
+  // Mesa arquivada da mesma mensagem: aviso + decisão do admin, sem UPDATE silencioso.
+  // Antes do upload da capa: a recusa não altera o rascunho nem gasta upload no Cloudinary.
+  let acceptArchived = options.acceptArchivedUpdate === true;
+  if (existingTable?.archived_at && !acceptArchived) {
+    await recordArchivedReimportDecision(draft, payload, messageRow, existingTable);
+    // Só chega aqui com a decisão "Atualizar existente" já gravada pelo admin.
+    acceptArchived = true;
+  }
+
   const imageUpload = await uploadCoverForDraft(draftId, payload, draft.image_upload_attempts ?? 0);
   payload = imageUpload.payload;
   const coverUrl = imageUpload.coverUrl;
@@ -688,21 +803,6 @@ export async function syncDraftToTable(
     );
   }
 
-  const sourceId = config.getSourceId(messageRow);
-  const sourceUrl = config.getSourceUrl(messageRow);
-
-  const existingTable = await db
-    .selectFrom('tables')
-    .select(['id', 'title', 'archived_at'])
-    .where('source_id', '=', sourceId)
-    .executeTakeFirst();
-
-  // Mesa arquivada da mesma mensagem: aviso + decisão do admin, sem UPDATE silencioso.
-  if (existingTable?.archived_at && !options.acceptArchivedUpdate) {
-    await recordArchivedReimportCandidate(draftId, existingTable.id);
-    throw new ArchivedTableDecisionError(existingTable.id, existingTable.title);
-  }
-
   let tableId: string;
   let created: boolean;
 
@@ -710,48 +810,59 @@ export async function syncDraftToTable(
     tableId = existingTable.id;
     created = false;
 
-    await db.transaction().execute(async (trx) => {
-      if (!payload.table.title) throw new config.ValidationError(['title']);
-      // Achado do mantenedor (2026-07-13): ressincronizar um draft já vinculado
-      // a uma mesa PUBLICADA (status !== 'draft') resetava ela pra 'draft'
-      // incondicionalmente — mesa some da listagem pública sem aviso. Status
-      // só é forçado pra 'draft' se JÁ FOR 'draft' no momento do UPDATE em si
-      // (CASE no SQL, não um snapshot lido antes da transação) — evita
-      // sobrescrever com valor obsoleto uma transição concorrente de status
-      // que tenha ocorrido entre o SELECT e este UPDATE (achado bot review
-      // 2026-07-13).
-      await trx
-        .updateTable('tables')
-        .set({
-          ...buildTableDraftFields(payload, gmName, coverUrl),
-          // Coluna legada: o INSERT usa o DEFAULT 0, mas o UPDATE preservaria um `slots_filled`
-          // antigo acima do novo `slots_total` e o CHECK `slots_filled_valid` barraria o sync.
-          slots_filled: 0,
-          status: sql`CASE WHEN status = 'draft' THEN 'draft' ELSE status END`,
-          updated_at: new Date(),
-        })
-        .where('id', '=', tableId)
-        .execute();
+    try {
+      await db.transaction().execute(async (trx) => {
+        if (!payload.table.title) throw new config.ValidationError(['title']);
+        // Achado do mantenedor (2026-07-13): ressincronizar um draft já vinculado
+        // a uma mesa PUBLICADA (status !== 'draft') resetava ela pra 'draft'
+        // incondicionalmente — mesa some da listagem pública sem aviso. Status
+        // só é forçado pra 'draft' se JÁ FOR 'draft' no momento do UPDATE em si
+        // (CASE no SQL, não um snapshot lido antes da transação) — evita
+        // sobrescrever com valor obsoleto uma transição concorrente de status
+        // que tenha ocorrido entre o SELECT e este UPDATE (achado bot review
+        // 2026-07-13).
+        // Guarda archived_at: mesa arquivada entre a checagem acima e este UPDATE não é sobrescrita sem decisão.
+        const updated = await trx
+          .updateTable('tables')
+          .set({
+            ...buildTableDraftFields(payload, gmName, coverUrl),
+            // Coluna legada: o INSERT usa o DEFAULT 0, mas o UPDATE preservaria um `slots_filled`
+            // antigo acima do novo `slots_total` e o CHECK `slots_filled_valid` barraria o sync.
+            slots_filled: 0,
+            status: sql`CASE WHEN status = 'draft' THEN 'draft' ELSE status END`,
+            updated_at: new Date(),
+          })
+          .where('id', '=', tableId)
+          .$if(!acceptArchived, (qb) => qb.where('archived_at', 'is', null))
+          .executeTakeFirst();
+        // Zero linhas = a mesa foi arquivada na corrida: lança antes dos DELETEs de contatos/horários (rollback).
+        if (Number(updated.numUpdatedRows) === 0) throw new ArchivedRaceError();
 
-      await trx.deleteFrom('table_contacts').where('table_id', '=', tableId).execute();
-      const uniqueContacts = contacts.filter(
-        (c, i, arr) => arr.findIndex((x) => x.channel === c.channel && x.value === c.value) === i
-      );
-      if (uniqueContacts.length > 0) {
-        await trx
-          .insertInto('table_contacts')
-          .values(uniqueContacts.map((c, i) => ({ ...c, table_id: tableId, sort_order: i })))
-          .execute();
-      }
+        await trx.deleteFrom('table_contacts').where('table_id', '=', tableId).execute();
+        const uniqueContacts = contacts.filter(
+          (c, i, arr) => arr.findIndex((x) => x.channel === c.channel && x.value === c.value) === i
+        );
+        if (uniqueContacts.length > 0) {
+          await trx
+            .insertInto('table_contacts')
+            .values(uniqueContacts.map((c, i) => ({ ...c, table_id: tableId, sort_order: i })))
+            .execute();
+        }
 
-      await trx.deleteFrom('table_schedules').where('table_id', '=', tableId).execute();
-      if (schedules.length > 0) {
-        await trx
-          .insertInto('table_schedules')
-          .values(schedules.map((s, i) => ({ ...s, table_id: tableId, sort_order: i })))
-          .execute();
-      }
-    });
+        await trx.deleteFrom('table_schedules').where('table_id', '=', tableId).execute();
+        if (schedules.length > 0) {
+          await trx
+            .insertInto('table_schedules')
+            .values(schedules.map((s, i) => ({ ...s, table_id: tableId, sort_order: i })))
+            .execute();
+        }
+      });
+    } catch (error: unknown) {
+      if (!(error instanceof ArchivedRaceError)) throw error;
+      await recordArchivedReimportDecision(draft, payload, messageRow, existingTable);
+      // Decisão "Atualizar existente" já existia: o UPDATE não pode ser repetido sem nova chamada.
+      throw new DraftStateError(`A mesa "${existingTable.title}" foi arquivada durante a sincronização. Nada foi alterado; sincronize de novo.`);
+    }
   } else {
     created = true;
     if (!payload.table.title) throw new config.ValidationError(['title']);

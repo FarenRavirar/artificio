@@ -53,12 +53,12 @@ fi
 
 missing_in_db=""
 for file in $on_disk; do
-  echo "$in_db" | grep -Fxq "$file" || missing_in_db+="  - $file"$'\n'
+  grep -Fxq "$file" <<< "$in_db" || missing_in_db+="  - $file"$'\n'
 done
 
 missing_on_disk=""
 for mig in $in_db; do
-  echo "$on_disk" | grep -Fxq "$mig" || missing_on_disk+="  - $mig"$'\n'
+  grep -Fxq "$mig" <<< "$on_disk" || missing_on_disk+="  - $mig"$'\n'
 done
 
 status=0

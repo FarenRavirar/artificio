@@ -3,6 +3,7 @@ import request from 'supertest';
 import type { Mock } from 'vitest';
 import draftsDuplicateRouter, { duplicatesRouter } from './duplicates.js';
 import { db } from '../../db/index.js';
+import { lockTableDuplicateScan } from '../../services/tableDuplicateScanLock.js';
 
 vi.mock('../../db', () => ({
   db: {
@@ -11,6 +12,10 @@ vi.mock('../../db', () => ({
     insertInto: vi.fn(),
     transaction: vi.fn(),
   },
+}));
+
+vi.mock('../../services/tableDuplicateScanLock', () => ({
+  lockTableDuplicateScan: vi.fn(async () => undefined),
 }));
 
 vi.mock('../../middleware/auth', () => ({
@@ -36,7 +41,7 @@ function makeApp() {
 }
 
 function chain(overrides: Record<string, Mock> = {}) {
-  const methods = ['select', 'selectAll', 'where', 'orderBy', 'limit', 'innerJoin', 'leftJoin', 'set', 'returningAll', 'values'];
+  const methods = ['select', 'selectAll', 'where', 'orderBy', 'limit', 'innerJoin', 'leftJoin', 'set', 'returningAll', 'values', 'forUpdate'];
   const result: Record<string, Mock> = {};
   for (const method of methods) {
     result[method] = vi.fn().mockReturnThis();
@@ -114,6 +119,10 @@ describe('discord duplicate candidates routes', () => {
     mockDb.selectFrom.mockReturnValueOnce(chain({
       executeTakeFirst: vi.fn().mockResolvedValue(candidate),
     }));
+    // Linha travada dentro da transação (selectFrom com forUpdate), sob o lock do scan.
+    mockDb.selectFrom.mockReturnValueOnce(chain({
+      executeTakeFirst: vi.fn().mockResolvedValue(candidate),
+    }));
     mockDb.updateTable.mockReturnValueOnce(chain({
       executeTakeFirst: vi.fn().mockResolvedValue({
         ...candidate,
@@ -154,6 +163,7 @@ describe('discord duplicate candidates routes', () => {
       candidate_normalized_text: 'mesa igual',
     });
     expect(mockDb.transaction).toHaveBeenCalled();
+    expect(lockTableDuplicateScan).toHaveBeenCalledTimes(1);
     expect(mockDb.insertInto).toHaveBeenCalledWith('discord_parse_feedback');
     expect(feedbackInsert.values).toHaveBeenCalledWith(expect.objectContaining({
       parse_case_id: 'case-1',

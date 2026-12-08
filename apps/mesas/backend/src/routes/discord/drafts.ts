@@ -6,7 +6,7 @@ import type { DiscordImportDraftStatus } from '../../discord/index.js';
 import { normalizeDraftPayload, refreshDiscordDraftImage } from '../../discord/index.js';
 import { getAiAutomationConfig } from '../../discord/aiAutomationConfig.js';
 import { auditDiscordDraftCompleteness } from '../../discord/llmAssist.js';
-import { extractDraftScope, recordParseFeedback } from '../../discord/parseLearning.js';
+import { rejectDraftsWithFeedback } from '../../discord/syncHelpers.js';
 import { stripSeparatorLines } from '../../discord/parseDiscordAnnouncement.js';
 import { destroyAssetResult } from '@artificio/media';
 import { parseDiscordMessage, ensureSystemSuggestionForDraft, handlePatchDraft, restoreDraft } from './utils.js';
@@ -212,45 +212,22 @@ router.patch('/batch', requireAdmin, async (req: Request, res: Response) => {
   }
 
   try {
-    // Codex P2 (T-G7) + CodeRabbit: atualizar drafts e fechar o outcome shadow na
-    // MESMA transação — se o fechamento shadow falhar, faz rollback do lote inteiro
-    // (evita actual_outcome inconsistente com o status real).
-    const drafts = await db.transaction().execute(async (trx) => {
-      const updated = await trx
-        .updateTable('discord_import_table_drafts')
-        .set({ status: parsed.data.status, updated_at: new Date() })
-        .where('id', 'in', parsed.data.ids)
-        .where('status', '!=', 'synced')
-        .returningAll()
-        .execute();
-
-      if (parsed.data.status === 'rejected' && updated.length > 0) {
-        await trx
-          .updateTable('discord_shadow_decisions')
-          .set({ actual_outcome: 'rejected', actual_at: new Date() })
-          .where('draft_id', 'in', updated.map((d) => d.id))
-          .where('actual_outcome', 'is', null)
-          .execute();
-      }
-
-      return updated;
-    });
-
+    // Descarte em lote usa o mesmo fluxo da decisão de duplicata (status + shadow + feedback).
     if (parsed.data.status === 'rejected') {
-      for (const draft of drafts) {
-        const payload = normalizeDraftPayload(draft.normalized_payload ?? draft.parsed_payload);
-        await recordParseFeedback({
-          draftId: draft.id,
-          feedbackType: 'discard',
-          beforeValue: 'draft',
-          afterValue: 'rejected',
-          reason: 'batch',
-          scope: extractDraftScope(payload),
-          adminUserId: req.user?.userId ?? null,
-        });
-      }
+      const rejected = await rejectDraftsWithFeedback(parsed.data.ids, req.user?.userId ?? null, 'batch');
+      await triggerTableDuplicateScan('batch-draft');
+      return res.json({ data: { updated: rejected.length, drafts: rejected } });
     }
 
+    const drafts = await db
+      .updateTable('discord_import_table_drafts')
+      .set({ status: parsed.data.status, updated_at: new Date() })
+      .where('id', 'in', parsed.data.ids)
+      .where('status', '!=', 'synced')
+      .returningAll()
+      .execute();
+
+    await triggerTableDuplicateScan('batch-draft');
     return res.json({ data: { updated: drafts.length, drafts } });
   } catch (error: unknown) {
     console.error('[PATCH /admin/discord/drafts/batch]', error);
@@ -426,6 +403,7 @@ router.post('/:id/reparse', requireAdmin, async (req: Request, res: Response) =>
       req.user?.userId,
       message.discord_thread_name ?? message.discord_message_id,
     );
+    await triggerTableDuplicateScan('reparse-draft');
 
     return res.json({ data: updated });
   } catch (error: unknown) {
@@ -442,6 +420,7 @@ router.post('/:id/reparse', requireAdmin, async (req: Request, res: Response) =>
 router.post('/:id/restore', requireAdmin, async (req: Request, res: Response) => {
   try {
     const result = await restoreDraft(req.params.id);
+    if (result.status === 200) await triggerTableDuplicateScan('restore-draft');
     return res.status(result.status).json(result.body);
   } catch (error: unknown) {
     console.error('[POST /admin/discord/drafts/:id/restore]', error);

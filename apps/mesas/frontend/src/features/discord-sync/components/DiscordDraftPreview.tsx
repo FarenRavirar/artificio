@@ -39,6 +39,8 @@ interface Props {
   readonly adminName?: string;
   /** Aba aberta no mount (badge de duplicata abre direto em 'duplicates'). */
   readonly initialTab?: 'duplicates';
+  /** Decisão de duplicata registrada na aba: o pai recarrega o badge da lista. */
+  readonly onDuplicateResolved?: () => void;
 }
 
 // Mesa vinculada ao draft: detalhe, publicação e elegibilidade do "Copiar anúncio".
@@ -276,7 +278,7 @@ function DraftActions({ draft, h, linked, onBeforeSync, onRefreshImage, refreshi
   );
 }
 
-export function DiscordDraftPreview({ draft, onUpdate, onClose, api, onBeforeSync, adminName, initialTab }: Props) {
+export function DiscordDraftPreview({ draft, onUpdate, onClose, api, onBeforeSync, adminName, initialTab, onDuplicateResolved }: Props) {
   const { confirm } = useConfirm();
   const h = useDraftForm(draft, api, onUpdate, adminName);
   const setActiveTab = h.setActiveTab;
@@ -513,6 +515,7 @@ export function DiscordDraftPreview({ draft, onUpdate, onClose, api, onBeforeSyn
                 draftId={draft.id}
                 listDuplicateCandidates={api.listDuplicateCandidates}
                 resolveDuplicateCandidate={api.resolveDuplicateCandidate}
+                onResolved={onDuplicateResolved}
               />
             )}
           </div>
