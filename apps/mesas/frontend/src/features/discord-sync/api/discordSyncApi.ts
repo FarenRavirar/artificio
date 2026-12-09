@@ -225,6 +225,8 @@ const importResultSchema = z.object({
     ignored: z.number(),
     errors: z.number(),
   }).nullable().default(null),
+  // 202: análise em segundo plano; acompanhar com getImportRun. Ausente/null quando não há o que analisar.
+  run: z.object({ id: z.string(), status: z.literal('running') }).nullish(),
 });
 
 const previewResultSchema = z.object({
@@ -240,6 +242,26 @@ const previewResultSchema = z.object({
 function parseImportResult(data: unknown) {
   const parsed = importResultSchema.safeParse(data);
   if (!parsed.success) throw new Error('Resposta de importação em formato inesperado.');
+  return parsed.data;
+}
+
+// GET /import-json/runs/:id — progresso da análise assíncrona (colunas NOT NULL no banco, status com CHECK).
+const importJsonRunSchema = z.object({
+  id: z.string(),
+  status: z.enum(['running', 'done', 'failed']),
+  parse_total: z.number().int().nonnegative(),
+  parse_done: z.number().int().nonnegative(),
+  discarded: z.number().int().nonnegative(),
+  ignored: z.number().int().nonnegative(),
+  errors: z.number().int().nonnegative(),
+  // Rascunhos gerados pela análise (parse_done − discarded − ignored − errors). Não confundir com drafts_created.
+  parsed: z.number().int().nonnegative(),
+  error_message: z.string().nullable(),
+});
+export type ImportRun = z.infer<typeof importJsonRunSchema>;
+function parseImportRun(data: unknown): ImportRun {
+  const parsed = importJsonRunSchema.safeParse(data);
+  if (!parsed.success) throw new Error('Resposta de rodada de importação em formato inesperado.');
   return parsed.data;
 }
 
@@ -695,6 +717,9 @@ export const discordSyncApi = {
       acceptPaidTables: String(acceptPaidTables),
       requireExplicitContact: String(requireExplicitContact),
     }),
+
+  getImportRun: async (id: string) =>
+    parseImportRun(await apiFetch<unknown>(`/import-json/runs/${encodeURIComponent(id)}`)),
 
   reparsePending: async (acceptPaidTables = true, requireExplicitContact = false) => {
     const data = await apiFetch<unknown>('/import-json/reparse', { method: 'POST', body: JSON.stringify({ acceptPaidTables, requireExplicitContact }) });

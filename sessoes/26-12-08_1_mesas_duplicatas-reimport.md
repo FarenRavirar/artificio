@@ -1,7 +1,7 @@
 # 26-12-08_1 — mesas: duplicatas não identificadas na importação e reimportação de mesa arquivada
 
 **Módulo:** mesas · **Referências:** PR #357 (rodadas 1 a 6) e PR #358 (repostagens alteradas, base `dev`)
-**Estado:** revisões aplicadas até a rodada 6 e correções de repostagem (§Smoke no beta e correções da PR #358) · smoke de beta feito antes dessas correções, não repetido · produção não verificada (ver §NÃO verificado / limites) · aguarda auditoria por outro agente
+**Estado:** revisões aplicadas até a rodada 6 e correções de repostagem (§Smoke no beta, correções e reteste) · reteste no beta passou (medido pelo agente principal, §Reteste no beta) · checagem de duplicatas roda no boot do servidor (§Causa 2) · produção: 8 avisos pendentes após checagem manual de 2026-12-08 (§Estado de decisões em produção) · produção não verificada além disso (ver §NÃO verificado / limites) · aguarda auditoria por outro agente
 **Para auditar:** este documento é o único contexto. Cada afirmação traz a medição que a sustenta e o comando para repeti-la. Onde não houve medição, está escrito "não medido".
 
 ## Pedido original do mantenedor
@@ -18,6 +18,7 @@ Pedido de processo na mesma conversa: investigação e implementação feitas po
    - "Não é duplicata": a resposta inicial era só registrar. Depois o mantenedor escolheu **"Publicar como mesa nova"**: cria mesa nova separada, e a arquivada fica intacta.
 2. O aviso surge antes do clique, no próprio painel de duplicatas. Não há modal de confirmação (só aviso visível e tooltip).
 3. Sinalizar sem bloquear: nenhuma criação de mesa é impedida pelo scanner.
+4. Ao confirmar duplicata em par parecido, o rascunho é mantido, não descartado. Decisão do mantenedor, 2026-12-08. Implementação não medida nesta edição (ver §NÃO verificado / limites).
 
 Não localizado nas fontes: resposta do mantenedor à pergunta do subagente sobre a regra "título igual + GM igual" para o caso Maldição de Strahd (ver Roteiro, item 1). Também não localizado: confirmação explícita de que mesa arquivada x arquivada deve ficar fora do scan. A exclusão foi decisão técnica do agente.
 
@@ -42,6 +43,7 @@ Os pares de score não estão no banco; devem ser recalculados pelo módulo (ou 
 ### Causa 2 — o scan roda só em dois gatilhos
 
 - Código antes da correção: scan chamado só em `routes/discord/import.ts` (após import JSON com `parsed > 0`, fire-and-forget) e no botão manual em `routes/adminTables.ts`. Não rodava após inbox, sync Discord, fetch nem reparse.
+- Correção: o scan também roda quando o servidor sobe (`apps/mesas/backend/src/server.ts`, linhas 207–208, `triggerTableDuplicateScan('startup')`). Antes, a checagem dependia de clique ou importação. Medido por leitura do código; não medido em deploy.
 - Medido (beta): 2 pares com score 0.96 e ambas visíveis ("Fendas do Primeiro Espírito" 36eb97a5 x 8372572d; "A Voz nas Cartas" 62566e86 x b3cccbeb). `table_duplicate_candidates` com 0 linhas. Logs do beta sem nenhum POST de scan e sem importação JSON: o scan nunca rodou ali. A hipótese "rodou e falhou" foi descartada.
 - Medido (prod): `POST /api/v1/admin/tables/duplicates/scan` em 2026-12-07 21:49:17, candidatos gravados às 21:49:19, nenhuma linha de erro.
 - Caso Miasma e As Minas Mortas (lote de 03/12, importação 17:40–17:46): o scan do import rodou às 17:40, quando os irmãos ainda eram rascunhos. As mesas vieram depois pelo sync (17:43–17:46), e nenhum scan rodou de novo. Resultado: rascunho e mesa do mesmo título não ficaram marcados.
@@ -125,13 +127,14 @@ SELECT count(*) FROM discord_import_table_drafts d WHERE NOT EXISTS (SELECT 1 FR
 
 - `table_duplicate_candidates.status`: confirmed_duplicate 6, update_existing 1, rejected_duplicate 0, candidate 5.
 - `tables` por status e arquivamento: draft f=3; active f=68; active t=221; cancelled f=4 e t=1; ended f=1; full 0.
+- Checagem manual de 2026-12-08 (agente principal, painel no Chrome e `GET /api/v1/admin/tables/duplicates`, com autorização do mantenedor): deixou 8 avisos pendentes, 5 mesa x mesa e 3 rascunho x mesa.
 - Repetir: `SELECT status, count(*) FROM table_duplicate_candidates GROUP BY 1;` e a consulta de `tables` da Causa 1.
 
-## Smoke no beta e correções da PR #358
+## Smoke no beta, correções da PR #358 e reteste
 
-Smoke no beta com repostagens alteradas. Relato do mantenedor nesta sessão; comando e consulta não citados, e o smoke não foi repetido depois das correções.
+Smoke inicial, antes das correções abaixo. Executado pelo agente principal no beta (Chrome e painel), 2026-12-08, com autorização do mantenedor.
 
-- Pegas antes das correções (valores relatados): texto reescrito 94%; título reescrito 87%; vagas 83%; emoji ou sufixo 79%; outro nome de mestre 75%.
+- Pegas antes das correções (valores do smoke inicial): texto reescrito 94%; título reescrito 87%; vagas 83%; emoji ou sufixo 79%; outro nome de mestre 75%.
 - Escapavam: mesmo texto com título novo; título com erro de digitação.
 - Controles com mesa diferente: não marcados.
 
@@ -147,6 +150,17 @@ Correções (`84650d9` e `6d5e4d5`; código conferido com `git show`):
 - Parser: rótulo de sistema não absorve a linha seguinte (`singleLine`). Os demais rótulos mantêm a continuação, de propósito. Leitura de produção: 27 de 4957 mensagens mudam, só nos campos de sistema.
 - Painel: mesa não publicada aparece com selo e sem link público (`table_status` e `candidate_table_status` no GET `/admin/tables/duplicates`; `TableDuplicatesPanel.tsx`).
 - Mesmo PR, fora de mesas: hook `git-fora-de-subagente` (`.claude/hooks`, `.claude/settings.json`) e config de agentes em `.opencode/agents`. Não revisados aqui.
+
+Correções da PR #359:
+- Status do painel de duplicatas em português (`TableDuplicatesPanel.tsx`).
+- Checagem de duplicatas roda quando o servidor sobe (`apps/mesas/backend/src/server.ts`). Antes dependia de clique ou importação (§Causa 2).
+- Decisão do mantenedor (2026-12-08): ao confirmar duplicata em par parecido, o rascunho é mantido (§Decisões de produto, item 4).
+
+Reteste no beta, depois das correções (executado pelo agente principal no beta, pelo Chrome e pela API do painel, 2026-12-08, com autorização do mantenedor):
+- 4 de 4 repostagens parecidas marcadas contra mesa não publicada e depois arquivada.
+- Série, controles e outro mestre com outro texto: sem aviso.
+- Os três botões gravaram a decisão e ela se manteve.
+- Canal sem tópico importa.
 
 Medição: leitura de produção (relatada no corpo da PR) achou 3 candidatos novos. Medido antes do ajuste de série; não remedido.
 
@@ -331,7 +345,7 @@ Medições de comportamento antes/depois, pelo módulo real sobre o dump de prod
 
 ## NÃO verificado / limites
 
-- Nada conferido no site real (beta ou produção). A UI foi testada só com testes unitários de componente.
+- Produção: nada conferido no site. Beta: só o smoke inicial e o reteste (§Reteste no beta), medidos pelo agente principal no painel. A UI foi testada só com testes unitários de componente.
 - Scripts de migration não testados contra `psql` real. Não há `psql` local; a semântica de `ON_ERROR_STOP` e de `to_regclass` só foi provada por stub.
 - `test_migration_lock.sh` não roda no Windows (sem `flock`). Falhou com `flock: command not found` no Git Bash. Precisa rodar no Linux (CI).
 - Quem perde a corrida de criação de mesa reutiliza a mesa que a outra criou, sem aplicar o conteúdo do próprio rascunho; só a capa do rascunho passa a ser a da mesa vencedora (`withCoverUrl`). Decisão técnica do agente, não confirmada pelo mantenedor.
@@ -356,7 +370,8 @@ Medições de comportamento antes/depois, pelo módulo real sobre o dump de prod
 - Capa de rascunho em `ready` que caia entre o upload e a finalização não é limpa por job: o job de órfãos só atende rascunhos `synced` com handle não usado. Não medido se acontece em produção.
 - `expected_kind` não aparece no OpenAPI: o gerador não descreve o corpo do PATCH. O contrato vale só no código (`duplicateDecisionSchema`).
 - Telas das correções da PR #358 (painel com mesa não publicada, selo, aviso de "Não é duplicata") não conferidas no navegador.
-- Smoke no beta não repetido depois de `84650d9` e `6d5e4d5`. Os 3 candidatos novos da leitura de produção não foram listados nem conferidos nesta edição.
+- Reteste no beta feito depois das correções (§Reteste no beta), medido pelo agente principal. Os 3 candidatos novos da leitura de produção não foram listados nem conferidos nesta edição.
+- Decisão 4 (manter rascunho ao confirmar par parecido): implementação não medida nesta edição. Testes da PR #359 não rodados nesta edição.
 
 ## Roteiro de auditoria (tentar refutar)
 

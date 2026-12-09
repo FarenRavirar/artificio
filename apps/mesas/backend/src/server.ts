@@ -1,6 +1,7 @@
 import express from 'express';
 import { startNotificationOutboxSweep } from './services/notificationOutboxDelivery.js';
 import { triggerTableDuplicateScan } from './services/duplicateScanTrigger.js';
+import { failInterruptedImportRuns } from './discord/importRunRunner.js';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import authRoutes from './routes/auth.js';
@@ -204,6 +205,10 @@ app.listen(port, () => {
   // do ar ou credencial ainda não emitida. `unref` no timer — não segura o
   // encerramento do container.
   startNotificationOutboxSweep();
+  // Análise de import que estava `running` quando o processo caiu: marca failed. Só loga se falhar.
+  failInterruptedImportRuns().catch((err: unknown) => {
+    console.error('[importRun] recuperação no boot falhou', err instanceof Error ? err.message : 'unknown error');
+  });
   // Scan no boot: a checagem de duplicatas roda sozinha após deploy, sem clique. Não aguardado para não atrasar o listen/healthcheck; nunca lança.
   void triggerTableDuplicateScan('startup');
 });
