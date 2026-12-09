@@ -138,6 +138,7 @@ async function parsePendingMessagesForSource(
   let ignored = 0;
   let failed = 0;
 
+  // Sequencial: cada mensagem faz parse e check-then-insert de draft; em paralelo, as escritas concorrem no mesas-db.
   for (const message of messages) {
     try {
       const result = await createOrUpdateDraftFromMessage(message, systems, adminId, {

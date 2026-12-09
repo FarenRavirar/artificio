@@ -107,7 +107,8 @@ export function useJsonImport() {
         const done: ImportResult = {
           ...imported,
           auto_parse: {
-            total: run.parse_total,
+            // parse_done ao fim = mensagens realmente analisadas (importRunRunner: parse_done = result.total); parse_total inclui as puladas.
+            total: run.parse_done,
             parsed: run.parsed,
             discarded: run.discarded,
             ignored: run.ignored,
@@ -188,45 +189,42 @@ export function useJsonImport() {
     schedulePreview(value);
   }, [schedulePreview]);
 
-  // Resposta do POST só vale se o token ainda é o do envio: desmontou, trocou JSON/arquivo ou limpou no meio, descarta.
-  const handleSubmit = useCallback(async () => {
-    if (selectedFile) {
-      stopAnalysis();
-      const token = analysisTokenRef.current;
-      setState('sending');
-      setErrorMessage('');
-      try {
-        const data = await discordSyncApi.importFile(selectedFile, acceptPaidTables, requireExplicitContact);
-        if (token !== analysisTokenRef.current) return;
-        applyImportResult(data);
-      } catch (err) {
-        if (token !== analysisTokenRef.current) return;
-        setState('error');
-        setErrorMessage(err instanceof Error ? err.message : 'Erro ao importar arquivo.');
-      }
-      return;
-    }
+  // Cancela preview pendente (debounce ou em voo): resposta tardia não sobrescreve o estado de envio/análise.
+  const cancelPendingPreview = useCallback(() => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = null;
+    previewReqId.current++;
+  }, []);
 
-    if (!rawJson.trim()) return;
-
+  // Envio comum a arquivo e JSON: o token captura a análise corrente; resposta tardia (desmontou, trocou ou limpou) é descartada.
+  const sendImport = useCallback(async (request: () => Promise<ImportResult & { run?: { id: string } | null }>, fallbackMessage: string) => {
+    cancelPendingPreview();
     stopAnalysis();
     const token = analysisTokenRef.current;
     setState('sending');
     setErrorMessage('');
-
     try {
-      const data = await discordSyncApi.importJson({ json: rawJson }, acceptPaidTables, requireExplicitContact);
+      const data = await request();
       if (token !== analysisTokenRef.current) return;
       applyImportResult(data);
     } catch (err) {
       if (token !== analysisTokenRef.current) return;
       setState('error');
-      setErrorMessage(err instanceof Error ? err.message : 'Erro ao importar JSON.');
+      setErrorMessage(err instanceof Error ? err.message : fallbackMessage);
     }
-  }, [selectedFile, rawJson, acceptPaidTables, requireExplicitContact, applyImportResult, stopAnalysis]);
+  }, [applyImportResult, cancelPendingPreview, stopAnalysis]);
+
+  const handleSubmit = useCallback(async () => {
+    if (selectedFile) {
+      await sendImport(() => discordSyncApi.importFile(selectedFile, acceptPaidTables, requireExplicitContact), 'Erro ao importar arquivo.');
+      return;
+    }
+    if (!rawJson.trim()) return;
+    await sendImport(() => discordSyncApi.importJson({ json: rawJson }, acceptPaidTables, requireExplicitContact), 'Erro ao importar JSON.');
+  }, [selectedFile, rawJson, acceptPaidTables, requireExplicitContact, sendImport]);
 
   const handleClear = useCallback(() => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
+    cancelPendingPreview();
     stopAnalysis();
     setRawJson('');
     setSelectedFile(null);
@@ -235,7 +233,7 @@ export function useJsonImport() {
     setResult(null);
     setAnalysisProgress(null);
     setErrorMessage('');
-  }, [stopAnalysis]);
+  }, [cancelPendingPreview, stopAnalysis]);
 
   const showFileError = useCallback((msg: string) => {
     setPreview(null);

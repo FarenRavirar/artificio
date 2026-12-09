@@ -96,6 +96,19 @@ describe('useJsonImport: análise assíncrona após import (202 + run)', () => {
     expect(toast.success).toHaveBeenCalledWith('3 rascunhos gerados, 1 descartados, 0 inválidos.');
   });
 
+  it('run done com parse_done menor que parse_total: auto_parse.total usa parse_done (analisadas)', async () => {
+    vi.mocked(discordSyncApi.importJson).mockResolvedValue(importBody({ id: 'run-1', status: 'running' }));
+    vi.mocked(discordSyncApi.getImportRun).mockResolvedValueOnce(
+      runBody({ status: 'done', parse_total: 4, parse_done: 3, parsed: 2, discarded: 1 }),
+    );
+
+    const hook = await submitJson();
+    await advance(2000);
+
+    expect(hook.result.current.state).toBe('success');
+    expect(hook.result.current.result?.auto_parse?.total).toBe(3);
+  });
+
   it('termina em error com error_message quando a rodada falha', async () => {
     vi.mocked(discordSyncApi.importJson).mockResolvedValue(importBody({ id: 'run-1', status: 'running' }));
     vi.mocked(discordSyncApi.getImportRun).mockResolvedValueOnce(runBody({ status: 'failed', error_message: 'Falha ao apurar' }));
@@ -177,5 +190,137 @@ describe('useJsonImport: análise assíncrona após import (202 + run)', () => {
 
     await advance(60000);
     expect(discordSyncApi.getImportRun).toHaveBeenCalledTimes(5);
+  });
+});
+
+type DropEvent = Parameters<ReturnType<typeof useJsonImport>['handleDrop']>[0];
+const dropEvent = (file: File) => ({
+  preventDefault: vi.fn(),
+  stopPropagation: vi.fn(),
+  dataTransfer: { files: [file] },
+}) as unknown as DropEvent;
+
+describe('useJsonImport: envio de arquivo e falhas do POST', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    vi.mocked(discordSyncApi.previewJson).mockResolvedValue(preview);
+    vi.mocked(discordSyncApi.previewFile).mockResolvedValue(preview);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('arquivo de 50 KB ou mais vai ao backend com as opções e termina em success', async () => {
+    vi.mocked(discordSyncApi.importFile).mockResolvedValue(importBody(null));
+    const file = new File(['x'.repeat(51200)], 'grande.json', { type: 'application/json' });
+
+    const hook = renderHook(() => useJsonImport());
+    act(() => { hook.result.current.handleDrop(dropEvent(file)); });
+    await act(async () => {});
+    expect(hook.result.current.state).toBe('preview_ok');
+
+    await act(async () => { await hook.result.current.handleSubmit(); });
+    expect(discordSyncApi.importFile).toHaveBeenCalledWith(file, false, false);
+    expect(discordSyncApi.importJson).not.toHaveBeenCalled();
+    expect(hook.result.current.state).toBe('success');
+  });
+
+  it('erro do POST JSON com Error mostra a mensagem do erro', async () => {
+    vi.mocked(discordSyncApi.importJson).mockRejectedValue(new Error('Servidor fora'));
+
+    const hook = await submitJson();
+
+    expect(hook.result.current.state).toBe('error');
+    expect(hook.result.current.errorMessage).toBe('Servidor fora');
+  });
+
+  it('erro do POST JSON sem Error usa a mensagem padrão', async () => {
+    vi.mocked(discordSyncApi.importJson).mockRejectedValue('boom');
+
+    const hook = await submitJson();
+
+    expect(hook.result.current.state).toBe('error');
+    expect(hook.result.current.errorMessage).toBe('Erro ao importar JSON.');
+  });
+
+  it('erro do POST de arquivo sem Error usa a mensagem padrão', async () => {
+    vi.mocked(discordSyncApi.importFile).mockRejectedValue('boom');
+    const file = new File(['x'.repeat(51200)], 'grande.json', { type: 'application/json' });
+
+    const hook = renderHook(() => useJsonImport());
+    act(() => { hook.result.current.handleDrop(dropEvent(file)); });
+    await act(async () => {});
+    await act(async () => { await hook.result.current.handleSubmit(); });
+
+    expect(hook.result.current.state).toBe('error');
+    expect(hook.result.current.errorMessage).toBe('Erro ao importar arquivo.');
+  });
+
+  it('submit com debounce de preview pendente: o timer não dispara preview e o estado segue sending', async () => {
+    let resolveImport: (value: ReturnType<typeof importBody>) => void = () => undefined;
+    vi.mocked(discordSyncApi.importJson).mockImplementation(() => new Promise((resolve) => {
+      resolveImport = resolve;
+    }));
+
+    const hook = renderHook(() => useJsonImport());
+    act(() => { hook.result.current.handleChange('{"messages":[]}'); });
+    let submitted: Promise<void> = Promise.resolve();
+    act(() => { submitted = hook.result.current.handleSubmit(); });
+    expect(hook.result.current.state).toBe('sending');
+
+    await advance(400);
+    expect(discordSyncApi.previewJson).not.toHaveBeenCalled();
+    expect(hook.result.current.state).toBe('sending');
+
+    await act(async () => {
+      resolveImport(importBody({ id: 'run-1', status: 'running' }));
+      await submitted;
+    });
+    expect(hook.result.current.state).toBe('analyzing');
+    expect(discordSyncApi.previewJson).not.toHaveBeenCalled();
+  });
+
+  it('preview em voo que resolve depois do submit não altera o estado de envio', async () => {
+    let resolvePreview: (value: typeof preview) => void = () => undefined;
+    vi.mocked(discordSyncApi.previewJson).mockImplementation(() => new Promise((resolve) => {
+      resolvePreview = resolve;
+    }));
+    let resolveImport: (value: ReturnType<typeof importBody>) => void = () => undefined;
+    vi.mocked(discordSyncApi.importJson).mockImplementation(() => new Promise((resolve) => {
+      resolveImport = resolve;
+    }));
+
+    const hook = renderHook(() => useJsonImport());
+    act(() => { hook.result.current.handleChange('{"messages":[]}'); });
+    await advance(400);
+    expect(hook.result.current.state).toBe('previewing');
+
+    let submitted: Promise<void> = Promise.resolve();
+    act(() => { submitted = hook.result.current.handleSubmit(); });
+    expect(hook.result.current.state).toBe('sending');
+
+    await act(async () => {
+      resolvePreview(preview);
+      await Promise.resolve();
+    });
+    expect(hook.result.current.state).toBe('sending');
+    expect(hook.result.current.preview).toBeNull();
+
+    await act(async () => {
+      resolveImport(importBody(null));
+      await submitted;
+    });
+    expect(hook.result.current.state).toBe('success');
+  });
+
+  it('submit sem JSON nem arquivo não chama o backend e fica em empty', async () => {
+    const hook = renderHook(() => useJsonImport());
+    await act(async () => { await hook.result.current.handleSubmit(); });
+
+    expect(discordSyncApi.importJson).not.toHaveBeenCalled();
+    expect(discordSyncApi.importFile).not.toHaveBeenCalled();
+    expect(hook.result.current.state).toBe('empty');
   });
 });
