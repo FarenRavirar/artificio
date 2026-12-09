@@ -14,9 +14,9 @@ describe('ImportAnalysisProgress', () => {
     expect(screen.getByText('Atualizadas')).toBeInTheDocument();
 
     const bar = screen.getByRole('progressbar', { name: 'Progresso da análise' });
-    expect(bar).toHaveAttribute('aria-valuemin', '0');
-    expect(bar).toHaveAttribute('aria-valuemax', '10');
-    expect(bar).toHaveAttribute('aria-valuenow', '3');
+    expect(bar.tagName).toBe('PROGRESS');
+    expect(bar).toHaveAttribute('value', '3');
+    expect(bar).toHaveAttribute('max', '10');
 
     const status = screen.getByRole('status');
     expect(status).toHaveAttribute('aria-live', 'polite');
@@ -28,7 +28,7 @@ describe('ImportAnalysisProgress', () => {
     render(<ImportAnalysisProgress result={result} progress={null} />);
 
     const bar = screen.getByRole('progressbar');
-    expect(bar).not.toHaveAttribute('aria-valuenow');
+    expect(bar).not.toHaveAttribute('value');
     expect(screen.getByRole('status')).toHaveTextContent('Analisando mensagens...');
   });
 });

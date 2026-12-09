@@ -197,6 +197,8 @@ app.use((err: HttpError, req: express.Request, res: express.Response, next: expr
   return res.status(status).json({ error: err?.message || 'Requisição inválida.' });
 });
 
+// Corte do boot: runs `running` criados antes daqui são órfãos. Relógio do Node e do banco no mesmo host.
+const bootedAt = new Date();
 app.listen(port, () => {
   console.log(`Server is running on port ${port}`);
   // T7.4b (spec 096): varredura periódica do outbox de notificação. O disparo
@@ -206,7 +208,7 @@ app.listen(port, () => {
   // encerramento do container.
   startNotificationOutboxSweep();
   // Análise de import que estava `running` quando o processo caiu: marca failed. Só loga se falhar.
-  failInterruptedImportRuns().catch((err: unknown) => {
+  failInterruptedImportRuns(bootedAt).catch((err: unknown) => {
     console.error('[importRun] recuperação no boot falhou', err instanceof Error ? err.message : 'unknown error');
   });
   // Scan no boot: a checagem de duplicatas roda sozinha após deploy, sem clique. Não aguardado para não atrasar o listen/healthcheck; nunca lança.

@@ -40,6 +40,7 @@ const METRICS: ImportRunMetrics = {
 // Registros de SET/INSERT para asserção; execute/executeTakeFirst são controláveis por teste.
 const sets: Record<string, unknown>[] = [];
 const inserted: Record<string, unknown>[] = [];
+const wheres: unknown[][] = [];
 const execute = vi.fn();
 const executeTakeFirst = vi.fn();
 
@@ -51,7 +52,10 @@ function updateChain(): UpdateChain {
       sets.push(values);
       return chain;
     }),
-    where: vi.fn(() => chain),
+    where: vi.fn((...args: unknown[]) => {
+      wheres.push(args);
+      return chain;
+    }),
     execute,
     executeTakeFirst,
   };
@@ -67,6 +71,7 @@ describe('importRunRunner', () => {
     vi.clearAllMocks();
     sets.length = 0;
     inserted.length = 0;
+    wheres.length = 0;
     execute.mockResolvedValue(undefined);
     executeTakeFirst.mockResolvedValue({ numUpdatedRows: BigInt(0) });
     mockDb.updateTable.mockImplementation(() => updateChain());
@@ -146,6 +151,47 @@ describe('importRunRunner', () => {
 
       expect(sets.at(-1)).toMatchObject({ status: 'done' });
       expect(triggerTableDuplicateScan).not.toHaveBeenCalled();
+    });
+
+    it('o scan de duplicatas roda antes do status done (polling só vê done com o scan commitado)', async () => {
+      let statusesAtScan: unknown[] = [];
+      vi.mocked(triggerTableDuplicateScan).mockImplementationOnce(async () => {
+        statusesAtScan = sets.map((s) => s.status);
+      });
+
+      await scheduleImportRun('run-1', async () => ({ total: 1, parsed: 1, discarded: 0, ignored: 0, errors: 0 }), METRICS);
+
+      expect(statusesAtScan).not.toContain('done');
+      expect(sets.at(-1)).toMatchObject({ status: 'done' });
+    });
+
+    it('falha ao gravar done e depois sucesso: tenta de novo com backoff, sem reexecutar a análise', async () => {
+      execute.mockRejectedValueOnce(new Error('db oscilou'));
+      const sleeps: number[] = [];
+      const parse = vi.fn(async () => ZERO);
+
+      await expect(scheduleImportRun('run-1', parse, METRICS, { sleep: async (ms) => { sleeps.push(ms); } })).resolves.toBeUndefined();
+
+      expect(sets.filter((s) => s.status === 'done')).toHaveLength(2);
+      expect(sleeps).toEqual([500]);
+      expect(parse).toHaveBeenCalledTimes(1);
+    });
+
+    it('falha em todas as 3 tentativas de done: só loga, não lança e não grava failed', async () => {
+      execute.mockRejectedValue(new Error('db caiu'));
+      const sleeps: number[] = [];
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      try {
+        await expect(scheduleImportRun('run-1', async () => ZERO, METRICS, { sleep: async (ms) => { sleeps.push(ms); } })).resolves.toBeUndefined();
+      } finally {
+        errorSpy.mockRestore();
+        execute.mockResolvedValue(undefined);
+      }
+
+      expect(sets.filter((s) => s.status === 'done')).toHaveLength(3);
+      expect(sets.some((s) => s.status === 'failed')).toBe(false);
+      expect(sleeps).toEqual([500, 1000]);
     });
 
     it('falha de escrita de progresso não derruba a análise', async () => {
@@ -324,8 +370,9 @@ describe('importRunRunner', () => {
   describe('failInterruptedImportRuns', () => {
     it('marca running como failed com a mensagem de reinício e devolve a contagem', async () => {
       executeTakeFirst.mockResolvedValueOnce({ numUpdatedRows: BigInt(2) });
+      const bootedAt = new Date('2026-12-09T12:00:00Z');
 
-      await expect(failInterruptedImportRuns()).resolves.toBe(2);
+      await expect(failInterruptedImportRuns(bootedAt)).resolves.toBe(2);
 
       expect(sets[0]).toMatchObject({
         status: 'failed',
@@ -333,10 +380,19 @@ describe('importRunRunner', () => {
       });
     });
 
+    it('só marca runs com started_at anterior ao corte do boot (run criado depois segue normal)', async () => {
+      const bootedAt = new Date('2026-12-09T12:00:00Z');
+
+      await failInterruptedImportRuns(bootedAt);
+
+      expect(wheres).toContainEqual(['status', '=', 'running']);
+      expect(wheres).toContainEqual(['started_at', '<', bootedAt]);
+    });
+
     it('propaga erro do UPDATE (o boot só loga)', async () => {
       executeTakeFirst.mockRejectedValueOnce(new Error('db caiu'));
 
-      await expect(failInterruptedImportRuns()).rejects.toThrow('db caiu');
+      await expect(failInterruptedImportRuns(new Date())).rejects.toThrow('db caiu');
     });
   });
 });

@@ -188,14 +188,19 @@ export function useJsonImport() {
     schedulePreview(value);
   }, [schedulePreview]);
 
+  // Resposta do POST só vale se o token ainda é o do envio: desmontou, trocou JSON/arquivo ou limpou no meio, descarta.
   const handleSubmit = useCallback(async () => {
     if (selectedFile) {
+      stopAnalysis();
+      const token = analysisTokenRef.current;
       setState('sending');
       setErrorMessage('');
       try {
         const data = await discordSyncApi.importFile(selectedFile, acceptPaidTables, requireExplicitContact);
+        if (token !== analysisTokenRef.current) return;
         applyImportResult(data);
       } catch (err) {
+        if (token !== analysisTokenRef.current) return;
         setState('error');
         setErrorMessage(err instanceof Error ? err.message : 'Erro ao importar arquivo.');
       }
@@ -204,17 +209,21 @@ export function useJsonImport() {
 
     if (!rawJson.trim()) return;
 
+    stopAnalysis();
+    const token = analysisTokenRef.current;
     setState('sending');
     setErrorMessage('');
 
     try {
       const data = await discordSyncApi.importJson({ json: rawJson }, acceptPaidTables, requireExplicitContact);
+      if (token !== analysisTokenRef.current) return;
       applyImportResult(data);
     } catch (err) {
+      if (token !== analysisTokenRef.current) return;
       setState('error');
       setErrorMessage(err instanceof Error ? err.message : 'Erro ao importar JSON.');
     }
-  }, [selectedFile, rawJson, acceptPaidTables, requireExplicitContact, applyImportResult]);
+  }, [selectedFile, rawJson, acceptPaidTables, requireExplicitContact, applyImportResult, stopAnalysis]);
 
   const handleClear = useCallback(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);

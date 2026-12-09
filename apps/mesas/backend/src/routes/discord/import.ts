@@ -188,6 +188,7 @@ export async function autoParsePendingImportedMessages(
     // Importadas que não estão mais pending não entram na análise: contam como tratadas.
     done += batch.length - messages.length;
 
+    // Sequencial de propósito: uma mensagem por vez, para não pesar no banco (limite de CPU do mesas-db).
     for (const message of messages) {
       const outcome = await reparseOneMessage(message, contentIndex, userId, acceptPaidTables, systems, {
         vttPlatforms,

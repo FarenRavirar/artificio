@@ -9,8 +9,15 @@ interface ImportResultGridProps {
 export function ImportResultGrid({ result, onNavigateToDrafts }: ImportResultGridProps) {
   const autoParse = result.auto_parse;
 
-  // Sem análise e sem mensagem nova: zeros mudos confundem; diz o motivo.
-  if (result.inserted === 0 && result.updated === 0 && !autoParse) {
+  // Reimport sem mudança: nada criado, atualizado ou com falha, e a análise (quando houve) zerada.
+  // Arquivo vazio (total 0) não conta; `auto_parse` zerado não nulo vem do sync com autoParse e nada novo.
+  const semMudanca = result.total > 0
+    && result.inserted === 0
+    && result.updated === 0
+    && result.failed === 0
+    && (autoParse === null || (autoParse.total === 0 && autoParse.parsed === 0 && autoParse.discarded === 0 && autoParse.ignored === 0 && autoParse.errors === 0));
+  // Zeros mudos confundem; diz o motivo.
+  if (semMudanca) {
     return (
       <div className="rounded-lg bg-white/5 border border-white/10 p-4">
         <p className="text-white/70 text-sm">Nenhuma mensagem nova: o arquivo já tinha sido importado.</p>

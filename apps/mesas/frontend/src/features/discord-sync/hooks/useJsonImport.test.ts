@@ -120,6 +120,29 @@ describe('useJsonImport: análise assíncrona após import (202 + run)', () => {
     expect(discordSyncApi.getImportRun).toHaveBeenCalledTimes(1);
   });
 
+  it('desmonta com POST pendente: a resposta tardia não inicia polling nem mexe no estado', async () => {
+    let resolveImport: (value: ReturnType<typeof importBody>) => void = () => undefined;
+    vi.mocked(discordSyncApi.importJson).mockImplementation(() => new Promise((resolve) => {
+      resolveImport = resolve;
+    }));
+
+    const hook = renderHook(() => useJsonImport());
+    act(() => { hook.result.current.handleChange('{"messages":[]}'); });
+    await advance(400);
+    let submitted: Promise<void> = Promise.resolve();
+    act(() => { submitted = hook.result.current.handleSubmit(); });
+
+    hook.unmount();
+    await act(async () => {
+      resolveImport(importBody({ id: 'run-1', status: 'running' }));
+      await submitted;
+    });
+
+    expect(vi.getTimerCount()).toBe(0);
+    expect(discordSyncApi.getImportRun).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
   it('uma falha de rede isolada não encerra a análise', async () => {
     vi.mocked(discordSyncApi.importJson).mockResolvedValue(importBody({ id: 'run-1', status: 'running' }));
     vi.mocked(discordSyncApi.getImportRun)

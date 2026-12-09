@@ -99,11 +99,28 @@ export function pauseAfterMessageMs(elapsedMs: number, duty: number): number {
 
 const defaultSleep = (ms: number): Promise<void> => (ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
 
+// Status terminal: 3 tentativas com backoff; no fim só loga. Não relança e não reexecuta a análise.
+export const TERMINAL_WRITE_ATTEMPTS = 3;
+const TERMINAL_WRITE_BACKOFF_MS = 500;
+
+async function writeTerminalWithRetry(label: string, write: () => Promise<unknown>, pacing: ImportPacing): Promise<void> {
+  for (let attempt = 1; attempt <= TERMINAL_WRITE_ATTEMPTS; attempt++) {
+    try {
+      await write();
+      return;
+    } catch (err) {
+      console.error(`[importRun] status ${label} não gravado (tentativa ${attempt})`, err instanceof Error ? err.message : 'unknown error');
+      if (attempt < TERMINAL_WRITE_ATTEMPTS) await pacing.sleep(TERMINAL_WRITE_BACKOFF_MS * attempt);
+    }
+  }
+}
+
 async function executeRun(runId: string, parse: ImportParseFn, metrics: ImportRunMetrics, pacing: ImportPacing): Promise<void> {
+  let result: ImportParseResult;
   try {
     // `mark` marca o fim do último callback: o tempo entre marcas é o trabalho de uma mensagem (sem escrita de progresso nem a espera).
     let mark = pacing.now();
-    const result = await parse(async (progress) => {
+    result = await parse(async (progress) => {
       const elapsedMs = pacing.now() - mark;
       // Progresso é best-effort: falha de escrita não derruba a análise.
       try {
@@ -115,39 +132,38 @@ async function executeRun(runId: string, parse: ImportParseFn, metrics: ImportRu
       if (progress.done < progress.total) await pacing.sleep(pauseAfterMessageMs(elapsedMs, pacing.duty));
       mark = pacing.now();
     });
-    await db.updateTable('discord_import_runs')
-      .set({
-        status: 'done',
-        ended_at: new Date(),
-        updated_at: new Date(),
-        ...metricFields(metrics),
-        parse_done: result.total,
-        parse_discarded: result.discarded,
-        parse_ignored: result.ignored,
-        parse_errors: result.errors,
-      })
-      .where('id', '=', runId)
-      .execute();
-    // Descarte também conta (rascunho existente sai do conjunto do scan), igual ao import síncrono.
-    if (result.parsed + result.discarded > 0) await triggerTableDuplicateScan('json-import');
   } catch (err) {
     const message = err instanceof Error ? err.message : 'unknown error';
     console.error('[importRun] análise falhou', message);
-    try {
-      await db.updateTable('discord_import_runs')
-        .set({
-          status: 'failed',
-          ended_at: new Date(),
-          updated_at: new Date(),
-          ...metricFields(metrics),
-          error_message: ANALYSIS_FAILED_MESSAGE,
-        })
-        .where('id', '=', runId)
-        .execute();
-    } catch (updateErr) {
-      console.error('[importRun] status failed não gravado', updateErr instanceof Error ? updateErr.message : 'unknown error');
-    }
+    await writeTerminalWithRetry('failed', () => db.updateTable('discord_import_runs')
+      .set({
+        status: 'failed',
+        ended_at: new Date(),
+        updated_at: new Date(),
+        ...metricFields(metrics),
+        error_message: ANALYSIS_FAILED_MESSAGE,
+      })
+      .where('id', '=', runId)
+      .execute(), pacing);
+    return;
   }
+  // Scan antes do 'done': o polling só vê 'done' com a lista de duplicatas já atualizada.
+  // Descarte também conta (rascunho existente sai do conjunto do scan), igual ao import síncrono.
+  // triggerTableDuplicateScan não lança: runScanUntilIdle já tem onRejected que só loga (duplicateScanTrigger.ts:17-23).
+  if (result.parsed + result.discarded > 0) await triggerTableDuplicateScan('json-import');
+  await writeTerminalWithRetry('done', () => db.updateTable('discord_import_runs')
+    .set({
+      status: 'done',
+      ended_at: new Date(),
+      updated_at: new Date(),
+      ...metricFields(metrics),
+      parse_done: result.total,
+      parse_discarded: result.discarded,
+      parse_ignored: result.ignored,
+      parse_errors: result.errors,
+    })
+    .where('id', '=', runId)
+    .execute(), pacing);
 }
 
 // Fila encadeada: cada run começa só quando o anterior termina. `executeRun` nunca rejeita,
@@ -171,8 +187,9 @@ export function scheduleImportRun(
   return queue;
 }
 
-// Boot: run que estava `running` quando o processo caiu nunca termina; marca como failed.
-export async function failInterruptedImportRuns(): Promise<number> {
+// Boot: run `running` criado antes de `before` (instante do boot) ficou órfão quando o processo caiu; marca como failed.
+// Run criado depois do boot é deste processo e segue normal.
+export async function failInterruptedImportRuns(before: Date): Promise<number> {
   const result = await db.updateTable('discord_import_runs')
     .set({
       status: 'failed',
@@ -181,6 +198,7 @@ export async function failInterruptedImportRuns(): Promise<number> {
       error_message: INTERRUPTED_RUN_MESSAGE,
     })
     .where('status', '=', 'running')
+    .where('started_at', '<', before)
     .executeTakeFirst();
   return Number(result.numUpdatedRows);
 }
