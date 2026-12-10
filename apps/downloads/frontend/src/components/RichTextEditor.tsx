@@ -96,6 +96,9 @@ export function RichTextEditor({ value, onChange, label = 'Descrição rica', di
   const safeValue = useMemo(() => sanitizeRichHtml(value), [value]);
   const editor = useEditor({
     immediatelyRender: false,
+    // Sem isso o React não re-renderiza em transação sem mudança de doc (ex.: toggleBold
+    // com cursor vazio), e o aria-pressed da toolbar fica defasado.
+    shouldRerenderOnTransaction: true,
     editable: !disabled,
     extensions: [
       Document,

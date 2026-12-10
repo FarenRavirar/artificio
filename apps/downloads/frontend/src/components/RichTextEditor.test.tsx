@@ -34,6 +34,25 @@ describe('RichTextEditor', () => {
     await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(expect.stringContaining('<strong>forte</strong>')));
   });
 
+  it('aria-pressed do Negrito acompanha a marca ativa sem mudar o HTML', async () => {
+    const user = userEvent.setup();
+    render(<RichTextEditor value="" onChange={vi.fn()} />);
+
+    const editor = await screen.findByRole('textbox', { name: 'Descrição rica' });
+    await user.click(editor);
+    const htmlAntes = editor.innerHTML;
+    const negrito = screen.getByRole('button', { name: 'Negrito' });
+    expect(negrito).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(negrito);
+    await waitFor(() => expect(negrito).toHaveAttribute('aria-pressed', 'true'));
+    expect(editor.innerHTML).toBe(htmlAntes);
+
+    await user.click(negrito);
+    await waitFor(() => expect(negrito).toHaveAttribute('aria-pressed', 'false'));
+    expect(editor.innerHTML).toBe(htmlAntes);
+  });
+
   it('onChange emite HTML editado', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
