@@ -1,8 +1,12 @@
 import { expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { analisar, extras } from './check-cross-workspace-reads.mjs';
+
+const SCRIPT = fileURLToPath(new URL('./check-cross-workspace-reads.mjs', import.meta.url));
 
 const fixture = (arquivos) => {
   const raiz = mkdtempSync(join(tmpdir(), 'cross-reads-'));
@@ -95,4 +99,26 @@ it('extras: so devolve pacote mapeado cujo fonte mudou', () => {
   const mapa = [{ fonte: '^apps/x/', testes: ['@t/alvo'], motivo: 'teste' }];
   expect(extras({ mapa, mudados: ['packages/a/src/a.ts'] })).toEqual([]);
   expect(extras({ mapa, mudados: ['apps/x/src/y.ts', 'apps/x/z.ts'] })).toEqual(['@t/alvo']);
+});
+
+it('--extras --changed-files: lê a lista do arquivo e imprime o pacote mapeado', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'changed-'));
+  const arq = join(dir, 'changed.txt');
+  try {
+    writeFileSync(arq, 'apps/accounts/src/communityModerationRoutes.ts\n\ndocs/x.md\n');
+    const r = spawnSync(process.execPath, [SCRIPT, '--extras', '--changed-files', arq], { encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    // também casa a regra genérica `^(apps|packages)/.+\.tsx?$` (media), por isso a lista tem os dois.
+    expect(r.stdout).toBe('@artificio/comments @artificio/media\n');
+    writeFileSync(arq, 'docs/x.md\n');
+    expect(spawnSync(process.execPath, [SCRIPT, '--extras', '--changed-files', arq], { encoding: 'utf8' }).stdout).toBe('\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('--extras sem --changed-files: sai com erro de uso', () => {
+  const r = spawnSync(process.execPath, [SCRIPT, '--extras'], { encoding: 'utf8' });
+  expect(r.status).toBe(2);
+  expect(r.stderr).toContain('uso: --extras --changed-files <arquivo>');
 });

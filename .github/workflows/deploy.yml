@@ -215,7 +215,10 @@ jobs:
                   apps/*)
                     while IFS= read -r p; do
                       [ -z "$p" ] && continue
-                      case "$f" in "$p"/*) ci=true ;; esac
+                      case "$f" in
+                        "$p"/*) ci=true ;;
+                        *) ;; # arquivo fora deste deploy_path: nao afeta o modulo (caso normal)
+                      esac
                     done < <(echo "$entry" | jq -r '.deploy_paths[]') ;;
                   *) ci=true ;;
                 esac

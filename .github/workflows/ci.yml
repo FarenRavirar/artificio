@@ -84,11 +84,10 @@ jobs:
           else
             # Pacotes de scripts/ci/cross-package-tests.json cujo fonte mudou: o teste deles
             # roda além do --affected (testes que leem fonte de outro workspace).
-            extra=$(node scripts/ci/check-cross-workspace-reads.mjs --extras "$base")
+            git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed.txt"
+            extra=$(node scripts/ci/check-cross-workspace-reads.mjs --extras --changed-files "$RUNNER_TEMP/changed.txt")
             echo "base do --affected: $base ($EVENT); extras do mapa: ${extra:-nenhum}"
-            echo "TURBO_SCM_BASE=$base" >> "$GITHUB_ENV"
-            echo "TURBO_AFFECTED=--affected" >> "$GITHUB_ENV"
-            echo "TURBO_EXTRA=$extra" >> "$GITHUB_ENV"
+            { echo "TURBO_SCM_BASE=$base"; echo "TURBO_AFFECTED=--affected"; echo "TURBO_EXTRA=$extra"; } >> "$GITHUB_ENV"
           fi
 
       - name: Setup pnpm
