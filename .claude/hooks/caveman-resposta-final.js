@@ -67,12 +67,10 @@ lerPayload((bruto) => {
   // já chega em `SessionStart` e `UserPromptSubmit` pelos hooks globais. Aqui
   // basta o gatilho: o que cortar, o que nunca cortar, e a saída.
   const motivo = [
-    '[caveman-resposta-final] Resposta final em `caveman ultra`.',
-    'Cortar artigo, filler, amabilidade, hedging, preâmbulo, recapitulação.',
-    'Preservar negação, número, unidade, termo técnico, caminho, comando, erro.',
-    'Prosa normal em: aviso de segurança, ação irreversível, sequência de',
-    'passos, texto que sai do chat (código, commit, doc, PR).',
-    'Já certo? Responder de novo sem mudar. Cobra uma vez por parada.',
+    '[caveman-resposta-final] Resposta final em `caveman ultra`: silêncio. Zero texto, zero relatório, zero confirmação.',
+    'Só fala o que depende do mantenedor (decisão, autorização, bloqueio): via AskUserQuestion.',
+    'Prosa só em: aviso de segurança, ação irreversível, commit. Preservar negação, número, caminho, erro.',
+    'Já certo? Calar. Cobra uma vez por parada.',
   ].join('\n');
 
   // Canal: `exit 2` + stderr. Ver o bloco POR QUE `Stop` no cabeçalho — é o
