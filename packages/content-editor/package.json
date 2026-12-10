@@ -34,7 +34,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "dompurify": "^3.4.13",
+    "dompurify": "^3.5.0",
     "markdown-it": "^14.1.1",
     "react": "^19.2.7",
     "sanitize-html": "^2.17.7"
