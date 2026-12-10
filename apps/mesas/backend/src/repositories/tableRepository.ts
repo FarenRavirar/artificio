@@ -1,6 +1,6 @@
 import { db } from '../db/index.js';
-import { Insertable, Updateable } from 'kysely';
-import { TablesTable, TableContactsTable, TableSchedulesTable } from '../db/types.js';
+import { Insertable, Updateable, Transaction } from 'kysely';
+import { TablesTable, TableContactsTable, TableSchedulesTable, Database } from '../db/types.js';
 import { sql } from 'kysely';
 import { hydrateTableSystemFields } from '../services/systemCatalogProvider.js';
 
@@ -86,14 +86,16 @@ export class TableRepository {
   }
 
   /**
-   * Insere mesa com contatos e schedules em transação
+   * Insere mesa com contatos e schedules em transação. Com `outerTrx`, insere na transação do chamador
+   * (quem já segura um lock precisa que a inserção não abra outra conexão e espere por ele).
    */
   static async createTableWithRelations(
     tableData: Insertable<TablesTable>,
     contacts: Array<Omit<Insertable<TableContactsTable>, 'table_id'>>,
-    schedules?: Array<Omit<Insertable<TableSchedulesTable>, 'table_id'>>
+    schedules?: Array<Omit<Insertable<TableSchedulesTable>, 'table_id'>>,
+    outerTrx?: Transaction<Database>
   ) {
-    return await db.transaction().execute(async (trx) => {
+    const run = async (trx: Transaction<Database>) => {
       const [insertedTable] = await trx
         .insertInto('tables')
         .values(tableData)
@@ -140,7 +142,8 @@ export class TableRepository {
       }
 
       return insertedTable;
-    });
+    };
+    return outerTrx ? await run(outerTrx) : await db.transaction().execute(run);
   }
 
   /**

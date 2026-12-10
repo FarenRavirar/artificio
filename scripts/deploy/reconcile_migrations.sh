@@ -14,13 +14,13 @@ source "$SCRIPT_DIR/lib_migrations.sh"
 
 # ── Injectable DB ops (T22 — override via env para CI/test sem Docker) ──
 
-# Stub: MOCK_QUERY_RESULT = newline-separated list of applied migrations
+# Stub: MOCK_QUERY_RESULT = newline-separated list of applied migrations (definida, mesmo vazia = ledger vazio)
 _reconcile_query() {
   if [[ -n "${MOCK_QUERY_FAIL:-}" ]]; then
     echo "ERROR: mock query failure" >&2
     return 1
   fi
-  if [[ -n "${MOCK_QUERY_RESULT:-}" ]]; then
+  if [[ -n "${MOCK_QUERY_RESULT+x}" ]]; then
     printf '%s\n' "$MOCK_QUERY_RESULT"
     return 0
   fi
@@ -118,7 +118,7 @@ cmd_mark_applied() {
   fi
 
   # ── R9b: validar formato da versao ──
-  if ! printf '%s' "$version" | grep -qP '^migration_[0-9]+_.*\.sql$'; then
+  if ! grep -qP '^migration_[0-9]+_.*\.sql$' <<< "$version"; then
     echo "::error::Formato invalido: $version (esperado migration_NNN_*.sql)" >&2
     return 1
   fi
@@ -130,7 +130,13 @@ cmd_mark_applied() {
   fi
 
   # ── R9d: idempotente ──
-  if _reconcile_query "$compose_file" "$db_service" "$db_user" "$db_name" | grep -Fxq "$version"; then
+  # Consulta falhou = não sabemos se já está registrada: aborta, não marca (fail-closed).
+  local applied_list
+  if ! applied_list="$(_reconcile_query "$compose_file" "$db_service" "$db_user" "$db_name")"; then
+    echo "::error::Falha ao consultar schema_migrations; $version nao foi marcada." >&2
+    return 1
+  fi
+  if grep -Fxq "$version" <<< "$applied_list"; then
     echo "SKIP: $version ja registrada em schema_migrations."
     return 0
   fi

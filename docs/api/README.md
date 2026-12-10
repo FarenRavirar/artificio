@@ -124,17 +124,7 @@ O repositório usa hooks nativos do Git em `.githooks/`. Após `pnpm install`, o
 git config core.hooksPath .githooks
 ```
 
-O hook `.githooks/pre-push` roda `pnpm verify:api` quando a branch tem mudanças em:
-
-- `apps/**`
-- `packages/**`
-- `scripts/api/**`
-- `docs/api/openapi/**`
-- `docs/api/.api-allowlist.json`
-- `package.json`
-- `pnpm-lock.yaml`
-
-Se `verify:api` regenerar arquivos versionados, o push é bloqueado até os artefatos serem revisados e commitados. O hook é uma proteção local de conveniência; a autoridade final continua sendo o job `api-governance` na PR.
+Não há mais gate local de API: nem `.githooks/pre-commit` nem `.githooks/pre-push` rodam `pnpm verify:api` (decisão do mantenedor, 2026-12-09). O comando segue disponível e é opcional: regenera o bundle e o OpenAPI sob demanda. A autoridade final continua sendo o job `api-governance` na PR.
 
 ## Metadados OpenAPI (`x-artificio-*`)
 

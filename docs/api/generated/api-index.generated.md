@@ -4,7 +4,7 @@
 > Bundle machine-readable: `docs/api/generated/artificio-api.bundle.json`.
 > Não editar à mão. Regenerar com `pnpm api:bundle` (faz parte de `pnpm verify:api`).
 
-Total: **497 operações**.
+Total: **499 operações**.
 
 ## accounts (53)
 
@@ -259,7 +259,7 @@ Total: **497 operações**.
 | GET | `/grupo/{slug}` | public-page | none | active | — | Consulta grupo slug |
 | GET | `/healthz` | internal | none | active | — | Consulta healthz |
 
-## mesas (206)
+## mesas (208)
 
 | Método | Path | Scope | Auth | Status | Consumidores | Resumo |
 |--------|------|-------|------|--------|--------------|--------|
@@ -289,6 +289,7 @@ Total: **497 operações**.
 | POST | `/api/v1/admin/discord/drafts/{id}/restore` | admin | admin | active | — | Cria ou executa api v1 admin discord drafts id restore |
 | POST | `/api/v1/admin/discord/drafts/{id}/sync` | admin | admin | active | — | Cria ou executa api v1 admin discord drafts id sync |
 | PATCH | `/api/v1/admin/discord/drafts/batch` | admin | admin | active | — | Atualiza api v1 admin discord drafts batch |
+| GET | `/api/v1/admin/discord/drafts/duplicate-counts` | admin | admin | active | — | Consulta api v1 admin discord drafts duplicate-counts |
 | DELETE | `/api/v1/admin/discord/drafts/rejected` | admin | admin | active | — | Apaga drafts descartados (status=rejected) |
 | PATCH | `/api/v1/admin/discord/duplicate-candidates/{id}` | admin | admin | active | — | Atualiza api v1 admin discord duplicate-candidates id |
 | POST | `/api/v1/admin/discord/fetch` | admin | admin | active | — | Cria ou executa api v1 admin discord fetch |
@@ -297,6 +298,7 @@ Total: **497 operações**.
 | POST | `/api/v1/admin/discord/import-json/preview` | admin | admin | active | — | Cria ou executa api v1 admin discord import-json preview |
 | POST | `/api/v1/admin/discord/import-json/preview/file` | admin | admin | active | — | Cria ou executa api v1 admin discord import-json preview file |
 | POST | `/api/v1/admin/discord/import-json/reparse` | admin | admin | active | — | Cria ou executa api v1 admin discord import-json reparse |
+| GET | `/api/v1/admin/discord/import-json/runs/{id}` | admin | admin | active | — | Consulta api v1 admin discord import-json runs id |
 | GET | `/api/v1/admin/discord/messages` | admin | admin | active | — | Consulta api v1 admin discord messages |
 | PATCH | `/api/v1/admin/discord/messages/{id}` | admin | admin | active | — | Atualiza api v1 admin discord messages id |
 | POST | `/api/v1/admin/discord/messages/{id}/diagnose-content` | admin | admin | active | — | Cria ou executa api v1 admin discord messages id diagnose-content |

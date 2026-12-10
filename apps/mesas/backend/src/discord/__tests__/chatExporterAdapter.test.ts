@@ -44,6 +44,18 @@ describe('parseDiscordChatExporterJson — embeds com campos null', () => {
     expect(result.messages[0].embeds).toHaveLength(1);
   });
 
+  it('aceita channel.topic/category/categoryId e guild.iconUrl null (export sem tópico, categoria ou ícone)', () => {
+    const exportData = {
+      ...buildExport(),
+      guild: { id: '111', name: 'Guild', iconUrl: null },
+      channel: { id: '222', name: 'canal', type: 'GuildTextChat', topic: null, category: null, categoryId: null },
+    };
+    const result = parseDiscordChatExporterJson(exportData);
+    expect(result.channel.name).toBe('canal');
+    expect(result.channel.topic).toBeNull();
+    expect(result.guild.iconUrl).toBeNull();
+  });
+
   it('adapta mensagem para ImportRawMessage sem perder conteudo', () => {
     const data = parseDiscordChatExporterJson(buildExport());
     const adapted = adaptMessageToImportRaw(data.messages[0], data);

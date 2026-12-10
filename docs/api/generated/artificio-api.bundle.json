@@ -7,10 +7,10 @@
     "downloads": 108,
     "glossario": 50,
     "links": 22,
-    "mesas": 206,
+    "mesas": 208,
     "site": 58
   },
-  "total": 497,
+  "total": 499,
   "operations": [
     {
       "app": "accounts",
@@ -3255,6 +3255,18 @@
     },
     {
       "app": "mesas",
+      "method": "GET",
+      "path": "/api/v1/admin/discord/drafts/duplicate-counts",
+      "summary": "Consulta api v1 admin discord drafts duplicate-counts",
+      "owner": "mesas",
+      "scope": "admin",
+      "status": "active",
+      "auth": "admin",
+      "consumers": [],
+      "operationId": "getapi_v1_admin_discord_drafts_duplicate_counts"
+    },
+    {
+      "app": "mesas",
       "method": "DELETE",
       "path": "/api/v1/admin/discord/drafts/rejected",
       "summary": "Apaga drafts descartados (status=rejected)",
@@ -3348,6 +3360,18 @@
       "auth": "admin",
       "consumers": [],
       "operationId": "postapi_v1_admin_discord_import_json_reparse"
+    },
+    {
+      "app": "mesas",
+      "method": "GET",
+      "path": "/api/v1/admin/discord/import-json/runs/{id}",
+      "summary": "Consulta api v1 admin discord import-json runs id",
+      "owner": "mesas",
+      "scope": "admin",
+      "status": "active",
+      "auth": "admin",
+      "consumers": [],
+      "operationId": "getapi_v1_admin_discord_import_json_runs_id"
     },
     {
       "app": "mesas",

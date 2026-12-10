@@ -7,7 +7,7 @@ import {
   updateDraftImageUploadState,
   normalizeImportTableDraft,
 } from './syncHelpers.js';
-import type { SyncDraftCoreConfig } from './syncHelpers.js';
+import type { SyncDraftCoreConfig, SyncDraftOptions } from './syncHelpers.js';
 
 export interface SyncResult {
   tableId: string;
@@ -83,6 +83,6 @@ export const discordSyncConfig: SyncDraftCoreConfig = {
   ValidationError: DiscordDraftSyncValidationError,
 };
 
-export async function syncDiscordDraftToTable(draftId: string): Promise<SyncResult> {
-  return syncDraftToTable(draftId, discordSyncConfig);
+export async function syncDiscordDraftToTable(draftId: string, options: SyncDraftOptions = {}): Promise<SyncResult> {
+  return syncDraftToTable(draftId, discordSyncConfig, undefined, options);
 }

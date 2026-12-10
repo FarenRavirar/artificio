@@ -10,16 +10,15 @@
 
 | App | Breaking | Non-breaking | Unclassified |
 |-----|:--------:|:------------:|:------------:|
-| mesas | ❌ 2 | ✅ 0 | ⚪ 0 |
+| mesas | ✅ 0 | ✅ 1 | ⚪ 0 |
 
 ---
 
 ### mesas
 
-#### ❌ Breaking Changes (2)
+#### ✅ Non-breaking (1)
 
-| Path | Method | Ação | Código |
-|------|--------|------|--------|
-| `/api/v1/admin/discord/drafts/duplicate-counts` |  | remove | `path.remove` |
-| `/api/v1/admin/discord/import-json/runs/:id` |  | remove | `path.remove` |
+| Path | Method | Ação |
+|------|--------|------|
+| `/api/v1/admin/discord/import-json/runs/:id` |  | add |
 

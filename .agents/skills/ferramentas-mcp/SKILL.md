@@ -80,16 +80,16 @@ Erros cometidos em smoke test (2026-07-25, build develop `bee2178`) — não rep
 - Função: diagnóstico semântico contínuo: tipos quebrados, imports inválidos, símbolos inexistentes, assinaturas incompatíveis e erros que busca textual não revela.
 - Usar para: checar arquivos tocados antes/depois de edição; confirmar impacto local de refactor; achar erro rápido enquanto ainda é barato corrigir.
 - Clientes: OpenCode expõe LSP diretamente; Claude Code pode usar plugin LSP; Codex depende das ferramentas disponíveis no turno/config local.
-- Trava: LSP é importante, mas auxiliar. Diagnóstico limpo não substitui `pnpm run lint`, `pnpm run build`, testes pontuais e `pnpm verify:api` quando exigidos.
+- Trava: LSP é importante, mas auxiliar. Diagnóstico limpo não substitui `pnpm run lint`, `pnpm run build`, testes pontuais e `pnpm verify:api` (opcional).
 
 ## artificio-api-governance
 
 - Origem: Spec 055 / DEB-055-06. Sobe com `pnpm api:mcp`, servidor MCP stdio mínimo sobre `scripts/api/api-mcp-server.ts`.
 - Função: descoberta de rotas de API a partir do bundle gerado, proibindo uso de memória de chat como fonte primária.
 - Ferramentas esperadas: `search_api` e `get_api_bundle_summary`.
-- Fonte lida: somente `docs/api/generated/artificio-api.bundle.json`. Se desatualizado, rodar `pnpm verify:api` e revisar artefatos gerados.
+- Fonte lida: somente `docs/api/generated/artificio-api.bundle.json`. Se desatualizado, rodar `pnpm verify:api` (opcional) e revisar artefatos gerados.
 - Usar para: descobrir método/path/app/scope/auth/consumidores de rota; confirmar impacto de mudança API; orientar atualização OpenAPI.
-- Não usar para: provar comportamento runtime sozinho. Depois da descoberta, verificar código real e rodar `pnpm verify:api` quando tocar `apps/**`, `packages/**`, `scripts/api/**`, `docs/api/openapi/**` ou allowlist.
+- Não usar para: provar comportamento runtime sozinho. Depois da descoberta, verificar código real e `pnpm verify:api` é opcional (regenera bundle e OpenAPI sob demanda; não é gate) ao tocar `apps/**`, `packages/**`, `scripts/api/**`, `docs/api/openapi/**` ou allowlist.
 
 ## cloudflare (5 servidores) — **acesso à conta de produção**
 

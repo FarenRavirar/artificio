@@ -1533,6 +1533,74 @@ const DAY_TO_DEFINE_PATTERNS = [
   /\bdatas?(?:\s+e\s+hor[aá]rios?|\s+e\s+horas?)?(?:\s*[:：]|\s)\s*a\s+(?:decidir|combinar|definir)\b/,
 ];
 
+// Linha de agenda ("Dias e horários da mesa:", "Data & Hora:", "Dia/Horário:"), já sem
+// markdown. "Data de início:" fica de fora de propósito: não diz o dia da sessão.
+const SCHEDULE_LABEL_HEADS = new Set(['dia', 'dias', 'data', 'datas']);
+const SCHEDULE_LABEL_WORDS = new Set([
+  'da', 'das', 'de', 'do', 'dos', 'e', 's', 'semana', 'mesa', 'jogo', 'sessão', 'sessões', 'sessao',
+  'hora', 'horas', 'horário', 'horários', 'horario', 'horarios',
+]);
+const WEEKDAY_WORD = /(?<!\p{L})(?:segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo)s?(?!\p{L})/iu;
+const SAYS_TO_DEFINE = /(?<!\p{L})[aàá]\s+(?:definir|decidir|combinar|discutir)(?!\p{L})/iu;
+// "A definir" exige o anúncio dizer isso: data, abreviação ou texto que não sabemos ler
+// ficam sem dia (pendência de revisão). Inferir por ausência de dia errava esses casos.
+const DAY_UNDEFINED_PATTERNS = [
+  SAYS_TO_DEFINE,
+  /(?<!\p{L})(?:ser|serem)\s+(?:definid|decidid|combinad)/iu,
+  /(?<!\p{L})(?:flex[ií]ve(?:l|is)|livres?|diversos|qualquer|indefinidos?)(?!\p{L})/iu,
+];
+// Outro campo do anúncio ("Data Limite: ..."); o ":" de "20:00" não conta.
+const FIELD_LINE = /\p{L}\s*:/u;
+
+const TIME_WORD = /(?<!\p{L})hor(?:a|[áa]rio)/iu;
+const DAY_WORD = /(?<!\p{L})(?:dias?|datas?|semana)(?!\p{L})/iu;
+
+// Orações que falam do dia: "horário a definir" ou "qualquer horário" não dizem nada
+// sobre ele; "dias e horários a definir" diz.
+function dayClauses(value: string): string[] {
+  return value.split(/[,;.()]/).filter((clause) => !TIME_WORD.test(clause) || DAY_WORD.test(clause));
+}
+
+// Os padrões supõem espaços colapsados: `\s*` repetido sobre texto externo já custou
+// 27 s de CPU neste arquivo.
+function collapseSpaces(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function declaresDayUndefined(value: string): boolean {
+  return dayClauses(collapseSpaces(value)).some((clause) => DAY_UNDEFINED_PATTERNS.some((re) => re.test(clause)));
+}
+
+function isScheduleLabel(label: string): boolean {
+  const [head, ...rest] = label.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
+  return SCHEDULE_LABEL_HEADS.has(head) && rest.every((word) => SCHEDULE_LABEL_WORDS.has(word));
+}
+
+// "Dias e horários:" / "Semanalmente" / "Quinta-feira às 20h": o dia vem nas linhas
+// seguintes. "A definir" sobre o dia, na própria linha do rótulo, encerra o assunto.
+function withContinuationDay(inline: string, following: string[]): string {
+  if (WEEKDAY_WORD.test(inline) || dayClauses(inline).some((clause) => SAYS_TO_DEFINE.test(clause))) return inline;
+  const nextField = following.findIndex((line) => FIELD_LINE.test(line));
+  const found = following
+    .slice(0, nextField < 0 ? 2 : Math.min(nextField, 2))
+    .find((line) => line.length <= 60 && (WEEKDAY_WORD.test(line) || (!inline && declaresDayUndefined(line))));
+  return found ? `${inline} ${found}`.trim() : inline;
+}
+
+function scheduleLineValues(text: string): string[] {
+  // NFKC: rótulo em "negrito" Unicode (𝐃𝐢𝐚) vira letra comum.
+  const lines = text
+    .split('\n')
+    .map((line) => collapseSpaces(line.normalize('NFKC').replace(/[*_~`|]/g, '')))
+    .filter(Boolean);
+  return lines.flatMap((line, index) => {
+    const colon = line.indexOf(':');
+    if (colon < 0 || !isScheduleLabel(line.slice(0, colon))) return [];
+    const value = withContinuationDay(line.slice(colon + 1).trim(), lines.slice(index + 1));
+    return value ? [value] : [];
+  });
+}
+
 function extractDayOfWeek(text: string, labelAliases: string[] = []): string | null {
   const days: Record<string, string> = {
     segunda: 'segunda', 'segunda-feira': 'segunda',
@@ -1544,7 +1612,12 @@ function extractDayOfWeek(text: string, labelAliases: string[] = []): string | n
     domingo: 'domingo',
   };
   const learnedLabelValue = labelAliases.length > 0 ? extractLabelValue(text, labelAliases) : null;
-  const scope = learnedLabelValue ?? text;
+  // Rótulo aprendido, ou linha de agenda que traz o dia ou o declara indefinido, manda
+  // no resto do corpo. Linha ilegível ("Data: 12/10") cai na busca no corpo inteiro.
+  const candidates = learnedLabelValue ? [learnedLabelValue] : scheduleLineValues(text);
+  const withDay = candidates.filter((value) => WEEKDAY_WORD.test(value));
+  if (withDay.length === 0 && candidates.some(declaresDayUndefined)) return 'to_define';
+  const scope = learnedLabelValue ?? (withDay.length > 0 ? withDay.join('\n') : text);
   const lower = scope.toLowerCase();
   for (const [key, value] of Object.entries(days)) {
     if (lower.includes(key)) return value;
@@ -2221,7 +2294,13 @@ function shouldStopLabelContinuation(line: string): boolean {
 // e só para em novo rótulo real ou fim do texto — necessário pra "Sinopse"/
 // "Descrição", que são naturalmente multi-parágrafo (linha vazia separa
 // parágrafo, não marca fim do campo).
-function collectLabelContinuation(lines: string[], startIdx: number, firstValue: string, multiParagraph = false): string[] {
+function collectLabelContinuation(lines: string[], startIdx: number, firstValue: string, multiParagraph = false, singleLine = false): string[] {
+  // singleLine (só rótulo de sistema): valor de texto na mesma linha termina nela ("Sistema: D&D 5e" + linha de
+  // baixo não é o sistema). Medido em prod: sem isso o corpo do anúncio virava system_name. Os demais rótulos
+  // mantêm a continuação de origin/dev: cortar título, cenário ou estilos sem revisão perde informação.
+  // Sem letra ou dígito (decoração, menção <@id>/<@&id>/<#id>) o comportamento antigo fica igual.
+  const firstText = (firstValue ?? '').replace(/<[@#][!&]?\d+>/g, '');
+  if (singleLine && /[\p{L}\p{N}]/u.test(firstText) && !multiParagraph) return [firstValue as string];
   const values: string[] = [];
   if (firstValue) values.push(firstValue);
 
@@ -2248,7 +2327,7 @@ function collectLabelContinuation(lines: string[], startIdx: number, firstValue:
 function extractLabelValue(
   text: string,
   labels: string[],
-  opts?: { keepParenthetical?: boolean; multiParagraph?: boolean },
+  opts?: { keepParenthetical?: boolean; multiParagraph?: boolean; singleLine?: boolean },
 ): string | null {
   const wanted = new Set(labels.map(normalizeLabelKey));
   const lines = text.split(/\r?\n/);
@@ -2268,7 +2347,7 @@ function extractLabelValue(
       continuationStart = i + 1;
     }
 
-    const values = collectLabelContinuation(lines, continuationStart, firstValue ?? '', opts?.multiParagraph);
+    const values = collectLabelContinuation(lines, continuationStart, firstValue ?? '', opts?.multiParagraph, opts?.singleLine);
 
     // keepParenthetical: o parêntese carrega o sinal de autoria ("(Sistema próprio
     // usando D&D...)") que o gate DEB-048-27 precisa. Matching/título usa o corte.
@@ -2534,6 +2613,7 @@ export function stripNullBytes(text: string): string {
  * `stripDecorativeMarkup` não resolvia: a whitelist dele preserva `:` e dígitos,
  * então o marcador virava texto em vez de sumir.
  */
+const LONG_SPACE_RUN_RE = /[^\S\r\n]{40,}/g;
 const CUSTOM_EMOJI_RE = /<(a?):([\w~]+):(\d{15,25})>/g;
 
 /**
@@ -2585,6 +2665,12 @@ export function normalizeDiscordEmojis(text: string): string {
   return stripRegionalIndicators(
     text.replace(CUSTOM_EMOJI_RE, (_todo, _animado, nome: string) => letraDeEmoji(nome) ?? ''),
   );
+}
+
+// Corrida longa de espaços vira um só: vários regex do parser são quadráticos nela
+// (20 mil espaços custavam perto de 1 s por anúncio), e o texto é externo.
+function normalizeAnnouncementText(text: string): string {
+  return normalizeDiscordEmojis(text).replace(LONG_SPACE_RUN_RE, ' ');
 }
 
 // Achado Codex (PR #168): stripNullBytes só cobre string_raw — embeds/
@@ -2883,13 +2969,13 @@ export type HomebrewClass = 'discard' | 'review' | 'none';
  * de sistema não-fixo (ex. "Jogo do dia:") nunca acha o hint aqui, e um
  * sistema autoral/próprio anunciado sob esse rótulo escapa do descarte. */
 function getAnnouncementSystemHint(message: ImportRawMessage, labelAliasesSystem?: string[]): string | null {
-  const threadName = normalizeDiscordEmojis(stripNullBytes(message.discord_thread_name ?? ''));
+  const threadName = normalizeAnnouncementText(stripNullBytes(message.discord_thread_name ?? ''));
   // `normalizeDiscordEmojis` ANTES da extração: emoji de letra vira a letra e o resto
   // some, em vez de virar `:emoji 19:154...` no hint de sistema.
   // Sem `aplicarMapeamentos` aqui de propósito: esta função só extrai o HINT para decidir
   // descarte por sistema autoral, e não recebe `roleMappings`. Uma role de sistema não
   // traduzida vira hint nulo, que é o comportamento seguro — não descarta nada por engano.
-  const rawBody = normalizeDiscordEmojis(stripNullBytes(message.content_raw ?? ''));
+  const rawBody = normalizeAnnouncementText(stripNullBytes(message.content_raw ?? ''));
   // O fallback de embed passa pela MESMA normalizacao que `content_raw`. Antes
   // entrava cru: um anuncio publicado so como embed (bot de divulgacao) chegava
   // aqui com `<:emoji_15:1154>` no lugar da letra capitular e com byte nulo
@@ -2897,12 +2983,12 @@ function getAnnouncementSystemHint(message: ImportRawMessage, labelAliasesSystem
   // autoral escapava do descarte pelo FORMATO do anuncio, nao pelo conteudo.
   // `parseDiscordAnnouncement` (L3032) ja aplicava `stripNullBytes` aos dois
   // caminhos; aqui so um deles era tratado. Achado do CodeRabbit.
-  const corpoEmbeds = normalizeDiscordEmojis(stripNullBytes(extractBodyFromEmbeds(message.embeds ?? [])));
+  const corpoEmbeds = normalizeAnnouncementText(stripNullBytes(extractBodyFromEmbeds(message.embeds ?? [])));
   const body = stripSeparatorLines(rawBody.trim() || corpoEmbeds);
   if (!body.trim()) return null;
   const explicitSystem = normalizeTitle(extractLabelValue(body, [
     'sistema', 'jogo', 'rpg', 'sistema de jogo', 'sistema utilizado', ...(labelAliasesSystem ?? []),
-  ], { keepParenthetical: true }));
+  ], { keepParenthetical: true, singleLine: true }));
   const threadParts = splitThreadName(threadName || body.split('\n')[0] || 'Mesa sem título');
   const hint = explicitSystem ?? threadParts.systemHint;
   return hint ? hint.split(/[\r\n]/)[0].trim() || null : null;
@@ -2976,7 +3062,7 @@ export function parseDiscordAnnouncement(
   // de letra vira a letra (senão o parágrafo perde a inicial) e o resto some, em vez de
   // virar `:emoji 19:154...` no título. Achado do mantenedor (draft 85f669da).
   const tratar = (t: string) =>
-    normalizeDiscordEmojis(roleMappings ? aplicarMapeamentos(t, roleMappings) : t).trim();
+    normalizeAnnouncementText(roleMappings ? aplicarMapeamentos(t, roleMappings) : t).trim();
 
   // O thread name passa pelo MESMO tratamento do corpo: servidores põem a role de
   // sistema no título do tópico ("<@&123>: Curse of Strahd"), e sem traduzir aqui o
@@ -3037,7 +3123,7 @@ export function parseDiscordAnnouncement(
   );
   const explicitSystem = normalizeTitle(extractLabelValue(body, [
     'sistema', 'jogo', 'rpg', 'sistema de jogo', 'sistema utilizado', ...(labelAliases?.system_name ?? []),
-  ]));
+  ], { singleLine: true }));
   const systemHint = explicitSystem ?? threadParts.systemHint;
   const title = explicitTitle ?? threadParts.title;
 

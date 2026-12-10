@@ -88,19 +88,21 @@ export const discordChatExporterMessageSchema = z.object({
   forwardedMessage: discordChatExporterForwardedMessageSchema.nullable().optional(),
 });
 
+// Campos opcionais que o exporter emite como `null` quando não existem (canal sem tópico, sem categoria,
+// servidor sem ícone). `optional()` do zod recusa null; `nullish()` aceita null e ausente. Consumidores lêem só id/name/type.
 export const discordChatExporterGuildSchema = z.object({
   id: z.string(),
   name: z.string(),
-  iconUrl: z.string().optional(),
+  iconUrl: z.string().nullish(),
 });
 
 export const discordChatExporterChannelSchema = z.object({
   id: z.string(),
   type: z.string().optional(),
-  categoryId: z.string().optional(),
-  category: z.string().optional(),
+  categoryId: z.string().nullish(),
+  category: z.string().nullish(),
   name: z.string(),
-  topic: z.string().optional(),
+  topic: z.string().nullish(),
 });
 
 // DiscordChatExporter emite `null` (nao `undefined`) quando o filtro de data
