@@ -273,8 +273,8 @@ importers:
         specifier: ^8.20.0
         version: 8.21.0
       undici:
-        specifier: '>=8.10.2 <9'
-        version: 8.10.2
+        specifier: ^8.12.2
+        version: 8.14.0
       zod:
         specifier: ^4.6.6
         version: 4.6.7
@@ -7294,10 +7294,6 @@ packages:
     resolution: {integrity: sha512-RYONW2MeafgYlkVOKYKkA/Ag7BmXqgIWCa8t1m0JcxrQg9pI9lEqRhAOruOBCbAohOa/gkCF+iPi9hrgvTzu6Q==}
     engines: {node: '>=20.18.1'}
 
-  undici@8.10.2:
-    resolution: {integrity: sha512-/y4/bH9YNU5hi9NIrpOuvGXFcxrj3CMrV+/AYpowAYTpHn8gX/XPFjNy766FPoYY0miQhdW977JFWKGNhBdwyQ==}
-    engines: {node: '>=22.19.0'}
-
   undici@8.14.0:
     resolution: {integrity: sha512-MqM6wqORYo0jb1WFUwFKZTFWFz6VeBMPj9op5Hq+RvlrQjISQCyLEfx5+/iqOLWC/LL1HliJ5t0NP1BgYpXeVQ==}
     engines: {node: '>=22.19.0'}
@@ -14313,8 +14309,6 @@ snapshots:
   undici-types@8.10.2: {}
 
   undici@7.29.1: {}
-
-  undici@8.10.2: {}
 
   undici@8.14.0: {}
 
