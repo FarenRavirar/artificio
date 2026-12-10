@@ -9,6 +9,12 @@ vi.mock('../../db', () => ({
   db: {
     selectFrom: vi.fn(),
     deleteFrom: vi.fn(),
+    // isCoverAssetInUse executa SQL cru (sql`...`.execute(db)): o executor devolve "capa sem outro uso".
+    getExecutor: vi.fn(() => ({
+      transformQuery: (node: unknown) => node,
+      compileQuery: () => ({ sql: '', parameters: [] }),
+      executeQuery: vi.fn(async () => ({ rows: [{ in_use: false }] })),
+    })),
   },
 }));
 

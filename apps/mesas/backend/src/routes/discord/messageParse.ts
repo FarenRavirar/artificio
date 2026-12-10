@@ -2,6 +2,8 @@ import { Router, Request, Response } from 'express';
 import { db } from '../../db/index.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import { parseDiscordMessage, ensureSystemSuggestionForDraft } from './utils.js';
+import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
+import { parseActionFromNormalizedStatus, recordDraftParseCase } from '../../discord/parseLearning.js';
 
 const router = Router();
 
@@ -75,12 +77,28 @@ router.post('/:id/parse', requireAdmin, async (req: Request, res: Response) => {
       .where('id', '=', message.id)
       .execute();
 
+    // Sem este caso o rascunho fica fora do scan de duplicatas (ele parte de discord_parse_cases).
+    // recordDraftParseCase devolve null em falha (não lança): sem caso não há 200, para o admin retentar.
+    const parseCaseId = await recordDraftParseCase({
+      message,
+      draftId: draft.id,
+      deterministicResult: parsed,
+      finalResult: normalized.draft,
+      finalAction: parseActionFromNormalizedStatus(normalized.status),
+    });
+    if (!parseCaseId) {
+      // O rascunho já mudou: o scan roda mesmo assim, para os candidatos não ficarem com o conteúdo antigo.
+      await triggerTableDuplicateScan('parse');
+      return res.status(500).json({ error: 'Rascunho salvo, mas o caso de parse não foi registrado. Parseie de novo.' });
+    }
+
     await ensureSystemSuggestionForDraft(
       normalized.draft,
       req.user?.userId,
       message.discord_thread_name ?? message.discord_message_id,
     );
 
+    await triggerTableDuplicateScan('parse');
     return res.json({ data: draft });
   } catch (error: unknown) {
     console.error('[POST /admin/discord/messages/:id/parse]', error);

@@ -24,9 +24,10 @@ router.use('/discovery', discoveryRouter);
 router.use('/', fetchRouter);
 router.use('/sources', sourcesRouter);
 router.use('/settings', settingsRouter);
+// duplicatesRouter antes de draftsRouter: GET /drafts/duplicate-counts não pode cair no GET /drafts/:id.
+router.use('/drafts', duplicatesRouter);
 router.use('/drafts', draftsRouter);
 router.use('/drafts', correctionRouter);
-router.use('/drafts', duplicatesRouter);
 router.use('/duplicate-candidates', duplicateCandidatesRouter);
 router.use('/messages', messageParseRouter);
 router.use('/messages', parseBatchRouter);

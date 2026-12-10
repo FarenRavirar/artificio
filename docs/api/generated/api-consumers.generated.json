@@ -1,7 +1,7 @@
 {
   "metadata": {
-    "total": 297,
-    "uniqueEndpoints": 272,
+    "total": 301,
+    "uniqueEndpoints": 276,
     "byApp": {
       "accounts-frontend": {
         "total": 8,
@@ -38,15 +38,15 @@
         }
       },
       "mesas-frontend": {
-        "total": 179,
+        "total": 183,
         "byConfidence": {
           "medium": 75,
-          "high": 104
+          "high": 108
         },
         "byPattern": {
           "unknown": 4,
           "template-literal": 69,
-          "service-wrapper": 45,
+          "service-wrapper": 49,
           "literal": 61
         }
       },
@@ -1086,7 +1086,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.getDrafts",
-      "line": 130
+      "line": 156
     },
     {
       "app": "mesas-frontend",
@@ -1096,7 +1096,17 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.submitCorrection",
-      "line": 110
+      "line": 114
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/admin/components/ModeracaoSection.tsx",
+      "method": "GET",
+      "endpoint": "/api/v1/admin/discord/drafts/:param/duplicates",
+      "confidence": "high",
+      "pattern": "service-wrapper",
+      "wrapper": "discordSyncApi.listDuplicateCandidates",
+      "line": 89
     },
     {
       "app": "mesas-frontend",
@@ -1107,6 +1117,26 @@
       "pattern": "template-literal",
       "wrapper": "authPost",
       "line": 164
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/discord-sync/components/DiscordDraftReviewTable.tsx",
+      "method": "GET",
+      "endpoint": "/api/v1/admin/discord/drafts/duplicate-counts",
+      "confidence": "high",
+      "pattern": "service-wrapper",
+      "wrapper": "discordSyncApi.listDraftDuplicateCounts",
+      "line": 138
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/admin/components/ModeracaoSection.tsx",
+      "method": "PATCH",
+      "endpoint": "/api/v1/admin/discord/duplicate-candidates/:param",
+      "confidence": "high",
+      "pattern": "service-wrapper",
+      "wrapper": "discordSyncApi.resolveDuplicateCandidate",
+      "line": 90
     },
     {
       "app": "mesas-frontend",
@@ -1126,7 +1156,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.importJson",
-      "line": 128
+      "line": 211
     },
     {
       "app": "mesas-frontend",
@@ -1136,7 +1166,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.importFile",
-      "line": 111
+      "line": 196
     },
     {
       "app": "mesas-frontend",
@@ -1146,7 +1176,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.previewJson",
-      "line": 77
+      "line": 160
     },
     {
       "app": "mesas-frontend",
@@ -1156,7 +1186,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.previewFile",
-      "line": 162
+      "line": 246
     },
     {
       "app": "mesas-frontend",
@@ -1166,7 +1196,17 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.reparsePending",
-      "line": 35
+      "line": 36
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/discord-sync/hooks/useJsonImport.ts",
+      "method": "GET",
+      "endpoint": "/api/v1/admin/discord/import-json/runs/:param",
+      "confidence": "high",
+      "pattern": "service-wrapper",
+      "wrapper": "discordSyncApi.getImportRun",
+      "line": 93
     },
     {
       "app": "mesas-frontend",
@@ -1566,7 +1606,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authPatch",
-      "line": 52
+      "line": 103
     },
     {
       "app": "mesas-frontend",
@@ -1606,7 +1646,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authGet",
-      "line": 54
+      "line": 60
     },
     {
       "app": "mesas-frontend",
@@ -1616,7 +1656,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authPut",
-      "line": 80
+      "line": 86
     },
     {
       "app": "mesas-frontend",
@@ -1656,7 +1696,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authGet",
-      "line": 38
+      "line": 62
     },
     {
       "app": "mesas-frontend",
@@ -1666,7 +1706,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authPost",
-      "line": 45
+      "line": 90
     },
     {
       "app": "mesas-frontend",
@@ -2306,7 +2346,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authenticatedFetch",
-      "line": 570
+      "line": 601
     },
     {
       "app": "mesas-frontend",

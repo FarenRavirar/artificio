@@ -84,6 +84,10 @@ export function ModeracaoSection() {
     ),
     retryLearningFeedback: (id) => inboxApi.retryLearningFeedback(id),
     restoreDraft: (id) => inboxApi.restoreDraft(id).then(inboxDraftToDiscordDraft),
+    // Duplicata é operação compartilhada: a rota /admin/discord/drafts/:id/duplicates serve
+    // rascunho do inbox (inbox/import.ts grava parse_case com draftId). Sem isso o badge cai no painel de mesas.
+    listDuplicateCandidates: (id) => discordSyncApi.listDuplicateCandidates(id),
+    resolveDuplicateCandidate: (candidateId, status) => discordSyncApi.resolveDuplicateCandidate(candidateId, status),
   }), []);
 
   const selectSubTab = (tab: ModSubTab) => {

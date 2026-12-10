@@ -10,6 +10,7 @@ import { loadSystemsForParser } from '../../discord/shared.js';
 import { normalizeLooseText } from '../../inbox/normalizeLooseText.js';
 import { parseActionFromNormalizedStatus, recordParseCase } from '../../discord/parseLearning.js';
 import { toNumberOrNull, importTextSchema } from './utils.js';
+import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
 
 const router = Router();
 
@@ -209,6 +210,7 @@ router.post('/', requireAdmin, async (req: Request, res: Response) => {
       });
     }
 
+    if (created.length > 0) await triggerTableDuplicateScan('inbox-import');
     return res.json({
       data: {
         segments_found: segments.length,

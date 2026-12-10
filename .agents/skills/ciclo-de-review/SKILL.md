@@ -193,11 +193,11 @@ perguntar sobre arquivo que apareceu no `status`: isso é a inferência de escop
 que o `AGENTS.md` §Escopo proíbe, e dentro do laço não há a quem perguntar. Só
 fica de fora o que o mantenedor tiver nomeado explicitamente antes de sair.
 
-Antes de montar o commit, tocando `apps/**`, `packages/**`, `scripts/api/**` ou
+Opcional ao tocar `apps/**`, `packages/**`, `scripts/api/**` ou
 `docs/api/openapi/**`:
 
 ```bash
-rtk pnpm verify:api        # ANTES do git add — o hook regenera artefatos
+rtk pnpm verify:api        # opcional: regenera bundle e OpenAPI sob demanda; não é gate
 ```
 
 Depois do push, **esperar 7 minutos** antes de conferir. Não é chute: é o tempo
