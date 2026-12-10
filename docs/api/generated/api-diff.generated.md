@@ -6,5 +6,20 @@
 
 ---
 
-✅ **Nenhuma mudança detectada entre a versão atual e dev.**
+## Sumário
+
+| App | Breaking | Non-breaking | Unclassified |
+|-----|:--------:|:------------:|:------------:|
+| mesas | ❌ 2 | ✅ 0 | ⚪ 0 |
+
+---
+
+### mesas
+
+#### ❌ Breaking Changes (2)
+
+| Path | Method | Ação | Código |
+|------|--------|------|--------|
+| `/api/v1/admin/discord/drafts/duplicate-counts` |  | remove | `path.remove` |
+| `/api/v1/admin/discord/import-json/runs/:id` |  | remove | `path.remove` |
 
