@@ -33,7 +33,7 @@
     "express-rate-limit": "^8.5.2",
     "file-type": "^22.0.1",
     "html2canvas-pro": "^2.0.4",
-    "multer": "^2.2.0",
+    "multer": "^2.5.0",
     "pg": "^8.21.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
