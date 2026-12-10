@@ -100,4 +100,18 @@ describe('RichTextEditor', () => {
     expect(emitido).not.toContain('data:');
     prompt.mockRestore();
   });
+
+  it('preserva <br> de quebra de linha no round-trip (carregar e editar)', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<RichTextEditor value="<p>Linha 1<br>Linha 2</p>" onChange={onChange} />);
+
+    const editor = await screen.findByRole('textbox', { name: 'Descrição rica' });
+    await user.click(editor);
+    await user.type(editor, 'x');
+
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    const emitido = onChange.mock.calls.at(-1)?.[0] as string;
+    expect(emitido).toMatch(/Linha 1<br\s*\/?>Linha 2/);
+  });
 });

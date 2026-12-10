@@ -29,6 +29,7 @@
     "@tiptap/extension-bold": "3.35.2",
     "@tiptap/extension-bullet-list": "3.35.2",
     "@tiptap/extension-document": "3.35.2",
+    "@tiptap/extension-hard-break": "3.35.2",
     "@tiptap/extension-heading": "3.35.2",
     "@tiptap/extension-history": "3.35.2",
     "@tiptap/extension-horizontal-rule": "3.35.2",

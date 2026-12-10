@@ -16,6 +16,7 @@ import Image from '@tiptap/extension-image';
 import Heading from '@tiptap/extension-heading';
 import Blockquote from '@tiptap/extension-blockquote';
 import HorizontalRule from '@tiptap/extension-horizontal-rule';
+import HardBreak from '@tiptap/extension-hard-break';
 import History from '@tiptap/extension-history';
 
 interface RichTextEditorProps {
@@ -116,6 +117,7 @@ export function RichTextEditor({ value, onChange, label = 'Descrição rica', di
       Heading.configure({ levels: [2, 3, 4] }),
       Blockquote,
       HorizontalRule,
+      HardBreak,
       History,
     ],
     content: safeValue,
