@@ -154,8 +154,12 @@ resolução transitiva. Ver §5.
   `pnpm-workspace.yaml` com seletor de pai (`"pai>filho": "versão"`).
 - **Declarar a peer dependency que o app usa.** [[E008]] aconteceu porque
   `apps/site` não declarava `vite`, e a resolução dependia da topologia de
-  hoisting. Vite 8 é **apenas** das SPAs React; o site Astro é Vite 7 por design
-  (D084).
+  hoisting. Desde 2026-12-09, `apps/site` e `apps/links` (Astro 7) usam **Vite 8**,
+  por decisão do mantenedor (spec 107, D-A): `astro` 7.x exige `vite ^8.3.5` e
+  `@astrojs/react` 7.x exige `vite ^8`. Com vite 7 e `@astrojs/react` 5, o
+  `astro build` falha em `@vitejs/plugin-react` 6.3.1 (`Package subpath ./internal
+  is not defined`). Antes: Vite 7 por design (D084); substituído em 2026-12-09.
+  Resíduo: `vitest` 3 em `@artificio/media` ainda puxa `vite` 7.3.5, só nos testes.
 
 ---
 
