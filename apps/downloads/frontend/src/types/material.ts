@@ -1,9 +1,11 @@
 import { z } from 'zod';
 
-const joinedStringArraySchema = z.preprocess(
-  (value) => value ?? [],
-  z.array(z.string()).optional(),
-);
+// nullish+transform, não preprocess+optional: zod 4.5+ (#6434) não roda o preprocess
+// quando a chave está ausente, então o campo ficava undefined em vez de [].
+const joinedStringArraySchema = z
+  .array(z.string())
+  .nullish()
+  .transform((value) => value ?? []);
 
 export const materialSchema = z.object({
   id: z.string(),
