@@ -111,17 +111,21 @@ overrides:
   #
   # Faixas declaradas na árvore: `^1.0.0`, `^1.9.10`, `^1.32.4`, sem teto.
   "prosemirror-view@<1.42.2": ">=1.42.2 <2"
-  # NÃO é CVE: é duplicata de instância. O `mesas` passou a declarar
-  # `react-router@^7.18.3` direto (o import sem `-dom`, spec 102), enquanto
-  # `@artificio/analytics` arrasta `react-router@7.18.0` por dentro do
-  # `react-router-dom@^7.18.0`. Com as duas cópias na árvore, o contexto do Router
-  # não atravessa de uma para a outra: `useLocation() may be used only in the
-  # context of a <Router> component` — medido em 2026-09-11 com `500` em TODA rota
-  # renderizada no servidor, depois que o SSR entrou.
+  # NÃO é CVE: é duplicata de instância. O `mesas` declara `react-router@^7.18.5`
+  # direto (o import sem `-dom`, spec 102), enquanto `@artificio/analytics` arrasta
+  # `react-router-dom@7.18.0` (`^7.18.0` no manifesto), que pina `react-router@7.18.0`
+  # exato. Com duas cópias no bundle SSR, o contexto do Router não atravessa de uma
+  # para a outra: `useLocation() may be used only in the context of a <Router>
+  # component` (500 em toda rota).
   #
-  # O piso é a mais alta das duas já presentes e satisfaz o `^7.18.0` que todos os
-  # consumidores declaram; o teto `<8` evita o major que o app não suporta.
-  "react-router@<7.18.3": ">=7.18.3 <8"
+  # Este override tem de acompanhar a versão que o `mesas` declara. Com piso
+  # `7.18.3` (versão anterior à 7.18.5 do direto) a árvore ficava com
+  # `react-router@7.18.3` via `react-router-dom` e `7.18.5` direto — duas cópias,
+  # 500 medido em 2026-12-10 em `origin/dev` (31c483b). Com o direto em `7.18.3`
+  # as duas cópias coincidem e o SSR responde 200; regredir a versão não é o
+  # conserto. Versão fixa igual à do direto: uma cópia só.
+  # shortcut: versão fixa em 7.18.5, sobe junto com o `react-router` direto do mesas.
+  "react-router@<7.18.5": "7.18.5"
   # Snyk SNYK-JS-QS-19432017 / CVE-2026-82562 (CWE-770, CVSS 6.3): o parser aceita
   # corpo sem limite efetivo. E SNYK-JS-QS-19432019 / CVE-2026-82417 (CWE-248,
   # CVSS 6.9): exceção não capturada derruba o processo. Ambos com PoC público.
