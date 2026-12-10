@@ -82,9 +82,13 @@ jobs:
             echo "$outside" | head -5
             echo "TURBO_AFFECTED=" >> "$GITHUB_ENV"
           else
-            echo "base do --affected: $base ($EVENT)"
+            # Pacotes de scripts/ci/cross-package-tests.json cujo fonte mudou: o teste deles
+            # roda além do --affected (testes que leem fonte de outro workspace).
+            extra=$(node scripts/ci/check-cross-workspace-reads.mjs --extras "$base")
+            echo "base do --affected: $base ($EVENT); extras do mapa: ${extra:-nenhum}"
             echo "TURBO_SCM_BASE=$base" >> "$GITHUB_ENV"
             echo "TURBO_AFFECTED=--affected" >> "$GITHUB_ENV"
+            echo "TURBO_EXTRA=$extra" >> "$GITHUB_ENV"
           fi
 
       - name: Setup pnpm
@@ -118,8 +122,8 @@ jobs:
             any=true
           else
             n=$(pnpm -w turbo run build --affected --dry=json | jq '.tasks | length')
-            echo "tarefas afetadas: $n"
-            if [ "$n" -gt 0 ]; then any=true; else any=false; fi
+            echo "tarefas afetadas: $n (extras do mapa: ${TURBO_EXTRA:-nenhum})"
+            if [ "$n" -gt 0 ] || [ -n "${TURBO_EXTRA:-}" ]; then any=true; else any=false; fi
           fi
           echo "AFFECTED_ANY=$any" >> "$GITHUB_ENV"
 
@@ -202,6 +206,13 @@ jobs:
       # cada autor lembrar de criar a tarefa `typecheck` ao adicionar pacote —
       # e a mesma lacuna já voltou duas vezes por esse caminho (spec 088 e
       # PR #243). Roda antes do typecheck porque é ele que este gate protege.
+      # Teste que lê fonte de OUTRO workspace por caminho (readFileSync, new URL, cwd + '../x')
+      # só entra no --affected se o grafo ligar os dois. Este gate falha quando uma leitura
+      # alheia não está no grafo nem em scripts/ci/cross-package-tests.json: o mapa é a
+      # cobertura, e o teste novo sem mapa cai aqui antes de passar em silêncio.
+      - name: Leituras de teste entre workspaces cobertas pelo afetado
+        run: node scripts/ci/check-cross-workspace-reads.mjs
+
       - name: Cobertura de typecheck sobre arquivos de teste
         # Sem tarefa afetada (docs/specs) nao ha codigo novo para checar: pula, com nota no log.
         if: env.AFFECTED_ANY == 'true'
@@ -229,7 +240,13 @@ jobs:
         # do Actions é menor que a máquina local, então o limite importa MAIS aqui.
         # Precisa ser repetido porque este passo chama o turbo direto, sem passar
         # pelo script `test` da raiz que já carrega o flag (achado de review, PR #243).
-        run: pnpm -w turbo run test ${TURBO_AFFECTED:+--affected} --concurrency=4 --env-mode=loose --cache-dir=.turbo
+        # Os pacotes do mapa (scripts/ci/cross-package-tests.json) rodam numa invocação extra:
+        # o `--affected` com `--filter` intersecta, não soma. Sem extras, o laço não executa.
+        run: |
+          pnpm -w turbo run test ${TURBO_AFFECTED:+--affected} --concurrency=4 --env-mode=loose --cache-dir=.turbo
+          for pkg in ${TURBO_EXTRA:-}; do
+            pnpm -w turbo run test --filter="$pkg" --concurrency=4 --env-mode=loose --cache-dir=.turbo
+          done
 
       - name: Downloads migrations 034/035 on PostgreSQL 16
         # Sem tarefa afetada (docs/specs) nao ha codigo novo para checar: pula, com nota no log.

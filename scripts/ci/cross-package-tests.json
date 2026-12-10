@@ -1,0 +1,27 @@
+[
+  {
+    "fonte": "^apps/accounts/src/communityModerationRoutes\\.ts$",
+    "testes": ["@artificio/comments"],
+    "motivo": "viewerPermissions.test lê o teto de motivo do accounts; comments não depende de accounts (accounts depende de comments: ciclo)"
+  },
+  {
+    "fonte": "^apps/[^/]+/(frontend/)?src/.*\\.(css|scss|astro)$",
+    "testes": ["@artificio/ui"],
+    "motivo": "styles.contract varre o CSS/astro de src de todos os apps; apps dependem de ui (ciclo se ui depender de apps)"
+  },
+  {
+    "fonte": "^apps/mesas/backend/src/(services/linkService|utils/contactUrls)\\.ts$",
+    "testes": ["@artificio/mesas-frontend"],
+    "motivo": "linkTypes.test e channelMeta.test leem fonte do mesas-backend; frontend não depende do backend"
+  },
+  {
+    "fonte": "^apps/downloads/database/",
+    "testes": ["@artificio/downloads-backend"],
+    "motivo": "scraperOutcomeSchema.test lê migration de apps/downloads/database, diretório sem package.json (fora do grafo)"
+  },
+  {
+    "fonte": "^(apps|packages)/.+\\.tsx?$",
+    "testes": ["@artificio/media"],
+    "motivo": "imageKinds.test varre todo o repo em busca de pastas de upload declaradas em TS"
+  }
+]
