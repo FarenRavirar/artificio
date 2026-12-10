@@ -47,7 +47,7 @@ O lock regenerado resolve versões acima do título da PR. Medido em 2026-12-10:
 
 **Formas que não funcionam ou que pedem cuidado:**
 
-- **Janela de release do pnpm:** lock do Dependabot com pacote publicado há menos de 24 h falha com `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`. pnpm 11 tem janela padrão de 1 dia e o repo não a configura globalmente. Não se muda a janela global (§5). Exceção por pacote só com aprovação nominal, como `js-yaml@5.6.0` (D-L, P7).
+- **Janela de release do pnpm:** lock do Dependabot com pacote publicado há menos de 24 h falha com `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`. pnpm 11 tem janela padrão de 1 dia e o repo não a configura globalmente. Não se muda a janela global (§5). Exceção por pacote só com aprovação nominal. Exemplo: `js-yaml@5.6.0`, exclusão removida em 2026-12-10 depois da janela (D-L).
 - **Dependabot reescreve a branch quando `dev` anda:** o push dá non-fast-forward. Refazer o lock pelo método padrão sobre o head novo, não empurrar o lock antigo.
 - **`gh pr update-branch` em conflito de `package.json`** (undici/zod): falha. Resolve-se juntando as duas intenções (o bump da PR e o que já está em `dev`), não escolhendo um lado.
 - **`gh pr create --body`** com `;`, crase ou heredoc é barrado pelo hook `sessao-principal-so-orquestra`. Corpo sem esses caracteres.
@@ -75,7 +75,7 @@ O lock regenerado resolve versões acima do título da PR. Medido em 2026-12-10:
 | P4 | Painel do CodeRabbit pode sobrepor o arquivo: conferir se auto review está desligado lá (D-F vale só no repo). |
 | P5 | Cleanup: worktrees temporárias em `C:\projetos\artificio-wt` (pr-3xx, fix-fixtures, etc.) e branches remotas já mergeadas. Remoção exige autorização nominal (§3.4). |
 | P6 | `docs/api/generated/api-diff.generated.md`: o arquivo gerado pelo pre-commit estava no diff do #351 (medido: breaking=2 em `mesas` contra `dev`). Fica ou sai? Sem resposta registrada. |
-| P7 | `minimumReleaseAgeExclude: js-yaml@5.6.0` em `pnpm-workspace.yaml` (linha 149, medido em `origin/dev`) deve ser removido depois de 2026-12-10T16:32Z. Remoção exige autorização nominal (§3.4). |
+| P7 | `minimumReleaseAgeExclude: js-yaml@5.6.0` em `pnpm-workspace.yaml`: removida em 2026-12-10, depois da janela de 24 h (D-L). |
 
 ### 3.2 Decisões já tomadas pelo mantenedor
 
@@ -90,7 +90,7 @@ O lock regenerado resolve versões acima do título da PR. Medido em 2026-12-10:
 | D-G | `verify:api` é opcional. `rtk-enforce` nega o comando; bypass por `ALLOW_VERIFY_API=1`. AGENTS.md sem a linha do commit. |
 | D-H | Alerta de secret scanning 1: placeholder nos 3 fixtures de `apps/downloads/backend/test/fixtures`. O valor continua no histórico (commit a4f437f). Histórico não reescrito. |
 | D-I | Greptile Security fica NEUTRAL e foi aceito. |
-| D-L | 2026-12-10: `js-yaml@5.6.0` sai da janela de release do pnpm por exclusão por pacote (`minimumReleaseAgeExclude`). Exclusão temporária: remover depois de 2026-12-10T16:32Z (P7). Não é mudança da janela global. |
+| D-L | 2026-12-10: `js-yaml@5.6.0` teve exclusão por pacote da janela de release do pnpm (`minimumReleaseAgeExclude`). Exclusão removida em 2026-12-10, depois da janela. Não foi mudança da janela global. |
 
 ### 3.3 Decisões do agente (executar sem perguntar; ele reverte se quiser)
 
@@ -109,7 +109,7 @@ O lock regenerado resolve versões acima do título da PR. Medido em 2026-12-10:
 | Commit e push de correção em PR de Dependabot | Nominal |
 | Commit de `api-diff.generated.md` (P6) | Só depois de P6 respondida |
 | Remover worktree ou branch remota (P5) | Nominal |
-| Remover a exclusão `js-yaml@5.6.0` de `pnpm-workspace.yaml` (P7) | Nominal, depois de 2026-12-10T16:32Z |
+| Remover a exclusão `js-yaml@5.6.0` de `pnpm-workspace.yaml` (P7) | Nominal. Removida em 2026-12-10, depois da janela (D-L) |
 | Excluir outro pacote da janela de release | Nominal, por pacote. Sem pedido, a janela não muda |
 | Usar o Chrome com sessão dele, o painel do Snyk ou o do CodeRabbit | Nunca sem pedir |
 
@@ -141,4 +141,4 @@ Cada item só fecha com o comando rodado e a saída guardada.
 - CI de ambiente (R3): último run de cada PR com resultado medido via `gh run list`. Sem resultado, o item fica aberto com o bloqueio nomeado.
 - Lock (R5): commit com `pnpm-lock.yaml` incluído, e CI sem `ERR_PNPM_OUTDATED_LOCKFILE`.
 - #335: merge só depois de autorizada a ação de §3.4.
-- P7 (D-L): `rtk rg -n minimumReleaseAgeExclude pnpm-workspace.yaml` sem `js-yaml` após a remoção autorizada. Antes disso, a saída atual é a linha 149.
+- P7 (D-L): `rtk rg -n minimumReleaseAgeExclude pnpm-workspace.yaml` não devolve linha com `js-yaml`. Exclusão removida em 2026-12-10, depois da janela.
