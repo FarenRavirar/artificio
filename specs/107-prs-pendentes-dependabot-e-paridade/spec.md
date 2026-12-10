@@ -7,7 +7,7 @@
 
 ## 0. Como executar esta spec num chat novo
 
-1. Ler: `AGENTS.md` inteiro, esta spec. T1 que os itens tocam: `docs/agents/deploy-flow.md` §2 (Vite e site, D084) e §6 (contrato de CI e deploy).
+1. Ler: `AGENTS.md` inteiro, esta spec. T1 que os itens tocam: `docs/agents/deploy-flow.md` §2 (resolução de dependência e Vite, D084 substituída) e §6 (contrato de CI e deploy).
 2. Estado de PR, CI, merge e branch não está nesta spec. Medir com `gh pr view <n>` e `gh run list` antes de agir, porque o estado muda.
 3. Remedir antes de agir. Os números da §2 são de 2026-12-10.
 4. Não atualizar a PR (`gh pr update-branch`, rebase, push) sem autorização nominal (§3.4).
@@ -20,8 +20,8 @@
 A fila de PRs do Dependabot e as próprias em `dev` depende de decisão do mantenedor sobre escopo e fechamento. Decisões já tomadas estão em §3.2. Pontos que seguem em aberto:
 
 - **Dependências:** sobem sem esperar (D-D), com grupo único e cooldown (D-E). Efeito colateral de cada major fica em §2.
-- **Vite 8:** aceito no `site` e `links` (D-A), contraria D084 de `deploy-flow.md` §2 (P1).
-- **Lock e CI:** há formas de regenerar lock e de falhar CI que não funcionam (§2.2).
+- **Vite 8:** aceito no `site` e `links` (D-A). D084 de `deploy-flow.md` §2 foi reescrita para isso.
+- **Lock e CI:** há formas de regenerar lock e de falhar CI que não funcionam (§2.2). O método que funciona está nessa mesma seção.
 
 ---
 
@@ -33,15 +33,26 @@ A fila de PRs do Dependabot e as próprias em `dev` depende de decisão do mante
 - Ajuste adotado: `@astrojs/react` ^7.1.9, `@astrojs/sitemap` ^3.7.7 e `vite` ^8.3.8 em `apps/site` e `apps/links`.
 - Medido no ajuste: HTML do `site` igual ao anterior, salvo +2 `<link rel=preload as=image>`.
 - **Não medido:** se `@astrojs/react` 5.x serve com vite 7 e astro 7. Não é o caminho adotado.
-- **Resíduo:** `vitest` 3 em `@artificio/media` ainda puxa `vite` 7.3.5, só nos testes.
+- **Resíduo:** `vitest` 3 em `@artificio/media` ainda puxa `vite` 7.3.5, só nos testes. Fica registrado (D-K), sem troca de versão.
 
-### 2.2 Formas que não funcionam
+### 2.2 Lock do Dependabot e CI: formas que funcionam e que não funcionam
 
-- **Janela de release do pnpm:** lock do Dependabot com pacote publicado há menos de 24 h falha com `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`. pnpm 11 tem janela padrão de 1 dia e o repo não a configura. Não se muda a janela (§5).
-- **Regenerar lock:** partir do lock de `dev` (`git checkout origin/dev -- pnpm-lock.yaml`) e rodar `pnpm install --lockfile-only` funcionou. O lock regenerado resolve versões acima do título da PR: axios 1.22.0, js-yaml 5.5.1, sharp 0.35.6, zod 4.6.7, sanitize-html 2.18.2, astro 7.4.14, vite 8.4.2, undici 8.14.0.
-- **Push na branch do Dependabot:** dá non-fast-forward quando ele faz rebase. Refazer o lock sobre o head novo.
+**Método padrão (funciona):** lock do Dependabot regenerado a partir do lock de `dev`:
+
+1. `git checkout origin/dev -- pnpm-lock.yaml`
+2. `pnpm install --lockfile-only` (com a mudança de manifest da PR)
+3. `git add pnpm-lock.yaml` antes do commit (R5)
+
+O lock regenerado resolve versões acima do título da PR. Medido em 2026-12-10: axios 1.22.0, js-yaml 5.5.1, sharp 0.35.6, zod 4.6.7, sanitize-html 2.18.2, astro 7.4.14, vite 8.4.2, undici 8.14.0. Esse efeito é esperado e entra na análise de breaking change (R2).
+
+**Formas que não funcionam ou que pedem cuidado:**
+
+- **Janela de release do pnpm:** lock do Dependabot com pacote publicado há menos de 24 h falha com `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`. pnpm 11 tem janela padrão de 1 dia e o repo não a configura globalmente. Não se muda a janela global (§5). Exceção por pacote só com aprovação nominal, como `js-yaml@5.6.0` (D-L, P7).
+- **Dependabot reescreve a branch quando `dev` anda:** o push dá non-fast-forward. Refazer o lock pelo método padrão sobre o head novo, não empurrar o lock antigo.
+- **`gh pr update-branch` em conflito de `package.json`** (undici/zod): falha. Resolve-se juntando as duas intenções (o bump da PR e o que já está em `dev`), não escolhendo um lado.
+- **`gh pr create --body`** com `;`, crase ou heredoc é barrado pelo hook `sessao-principal-so-orquestra`. Corpo sem esses caracteres.
 - **Commit sem `git add`:** `git commit` depois do `--lockfile-only` sem `git add pnpm-lock.yaml` deixa o lock regenerado fora do commit. O CI falha com `ERR_PNPM_OUTDATED_LOCKFILE` (ocorreu no #351).
-- **zod >= 4.5.0 com `z.preprocess`:** `z.preprocess(v => v ?? [], z.array(...).optional())` devolve `undefined` quando a chave está ausente. Troca usada em `apps/downloads/frontend/src/types/material.ts`: `.nullish().transform`.
+- **zod >= 4.5.0 com `z.preprocess`:** `z.preprocess(v => v ?? [], z.array(...).optional())` devolve `undefined` quando a chave está ausente. Troca usada em `apps/downloads/frontend/src/types/material.ts`: `.nullish().transform`. A bateria de zod deve incluir `apps/downloads/frontend` (§6).
 - **Bateria só no backend:** a primeira rodada testou só `apps/downloads/backend` e deixou o frontend de fora. Ver §6.
 - **Auto-merge:** `gh pr merge --auto` falha com `Auto merge is not allowed for this repository` (medido 2026-12-10). Merge é manual, nominal por PR.
 
@@ -59,12 +70,12 @@ A fila de PRs do Dependabot e as próprias em `dev` depende de decisão do mante
 
 | # | Pendência |
 |---|---|
-| P1 | D084 (`deploy-flow.md` §2, site em Vite 7) está desatualizada pela D-A. Reescrever quando ele mandar. |
-| P2 | Alerta de secret scanning 1 (Google Maps JS key) fica aberto até o mantenedor fechá-lo como "used in tests" (a API não foi tocada) e confirmar no Google Cloud se a chave é dele. Dono não medido; provável vendor OneBookShelf, não medido. |
+| P2 | Alerta de secret scanning 1 (Google Maps JS key) continua aberto até o mantenedor fechá-lo como "used in tests" (a API não foi tocada). Conferir no Google Cloud se a chave é dele. Dono não medido; provável vendor OneBookShelf, não medido. |
 | P3 | Risco residual do zod 4.5+ (§2.3): aceitar ou tratar `z.iso.datetime()` sem segundo. Decisão do mantenedor. |
 | P4 | Painel do CodeRabbit pode sobrepor o arquivo: conferir se auto review está desligado lá (D-F vale só no repo). |
 | P5 | Cleanup: worktrees temporárias em `C:\projetos\artificio-wt` (pr-3xx, fix-fixtures, etc.) e branches remotas já mergeadas. Remoção exige autorização nominal (§3.4). |
 | P6 | `docs/api/generated/api-diff.generated.md`: o arquivo gerado pelo pre-commit estava no diff do #351 (medido: breaking=2 em `mesas` contra `dev`). Fica ou sai? Sem resposta registrada. |
+| P7 | `minimumReleaseAgeExclude: js-yaml@5.6.0` em `pnpm-workspace.yaml` (linha 149, medido em `origin/dev`) deve ser removido depois de 2026-12-10T16:32Z. Remoção exige autorização nominal (§3.4). |
 
 ### 3.2 Decisões já tomadas pelo mantenedor
 
@@ -79,6 +90,7 @@ A fila de PRs do Dependabot e as próprias em `dev` depende de decisão do mante
 | D-G | `verify:api` é opcional. `rtk-enforce` nega o comando; bypass por `ALLOW_VERIFY_API=1`. AGENTS.md sem a linha do commit. |
 | D-H | Alerta de secret scanning 1: placeholder nos 3 fixtures de `apps/downloads/backend/test/fixtures`. O valor continua no histórico (commit a4f437f). Histórico não reescrito. |
 | D-I | Greptile Security fica NEUTRAL e foi aceito. |
+| D-L | 2026-12-10: `js-yaml@5.6.0` sai da janela de release do pnpm por exclusão por pacote (`minimumReleaseAgeExclude`). Exclusão temporária: remover depois de 2026-12-10T16:32Z (P7). Não é mudança da janela global. |
 
 ### 3.3 Decisões do agente (executar sem perguntar; ele reverte se quiser)
 
@@ -97,6 +109,8 @@ A fila de PRs do Dependabot e as próprias em `dev` depende de decisão do mante
 | Commit e push de correção em PR de Dependabot | Nominal |
 | Commit de `api-diff.generated.md` (P6) | Só depois de P6 respondida |
 | Remover worktree ou branch remota (P5) | Nominal |
+| Remover a exclusão `js-yaml@5.6.0` de `pnpm-workspace.yaml` (P7) | Nominal, depois de 2026-12-10T16:32Z |
+| Excluir outro pacote da janela de release | Nominal, por pacote. Sem pedido, a janela não muda |
 | Usar o Chrome com sessão dele, o painel do Snyk ou o do CodeRabbit | Nunca sem pedir |
 
 ---
@@ -106,14 +120,14 @@ A fila de PRs do Dependabot e as próprias em `dev` depende de decisão do mante
 - **R1** Cada PR do escopo tem desfecho dado pelo mantenedor: merge, fechamento ou correção nomeada.
 - **R2** Dependabot: versão nova só entra com `lint`, `test`, `build` e `typecheck` verdes, medidos localmente, mais a leitura das notas quando houver breaking change.
 - **R3** Falha de CI de ambiente (§2.2) é nomeada, não mascarada. Não se afrouxa gate para passar.
-- **R4** Versão de Vite no `site` e no `links` segue D-A. D084 fica como pendência (P1).
-- **R5** Lock regenerado entra no commit: `git add pnpm-lock.yaml` antes de `git commit`, e o método de §2.2.
+- **R4** Versão de Vite no `site` e no `links` segue D-A. D084 de `deploy-flow.md` §2 já reescrita.
+- **R5** Lock regenerado entra no commit: `git add pnpm-lock.yaml` antes de `git commit`, e o método padrão de §2.2.
 
 ---
 
 ## 5. Fora de escopo
 
-Reescrever `deploy-flow.md` §2 antes de o mantenedor mandar. Trocar a versão de `vitest` em `@artificio/media`. Mudar a janela de release do pnpm no repo. Corrigir `ShellCheck SC2337` em `scripts/deploy/*.sh` sem pedido.
+Trocar a versão de `vitest` em `@artificio/media`. Mudar a janela de release do pnpm no repo (global). Corrigir `ShellCheck SC2337` em `scripts/deploy/*.sh` sem pedido.
 
 ---
 
@@ -127,3 +141,4 @@ Cada item só fecha com o comando rodado e a saída guardada.
 - CI de ambiente (R3): último run de cada PR com resultado medido via `gh run list`. Sem resultado, o item fica aberto com o bloqueio nomeado.
 - Lock (R5): commit com `pnpm-lock.yaml` incluído, e CI sem `ERR_PNPM_OUTDATED_LOCKFILE`.
 - #335: merge só depois de autorizada a ação de §3.4.
+- P7 (D-L): `rtk rg -n minimumReleaseAgeExclude pnpm-workspace.yaml` sem `js-yaml` após a remoção autorizada. Antes disso, a saída atual é a linha 149.
