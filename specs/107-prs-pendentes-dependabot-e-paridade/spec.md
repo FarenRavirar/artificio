@@ -1,7 +1,7 @@
 # Spec 107 — PRs pendentes: Dependabot e paridade (`dev`)
 
-**Status:** aberta; sem execução de código nesta spec. Decisões do mantenedor em §3.2; pendências em §3.1 · **Criada:** 2026-12-09 · **Apps:** `apps/site`, `apps/links`, `apps/mesas`, `apps/mesas/frontend`, `packages/ui`, `.github/workflows` (tocados pelas PRs do escopo)
-**Origem:** fila de PRs abertas contra `dev` na sessão de 2026-12-09. Esta spec guarda o que `git`/`gh` não medem: decisão, bloqueio e aceite que falta.
+**Status:** aberta; sem execução de código nesta spec. Decisões do mantenedor em §3.2; pendências em §3.1 · **Criada:** 2026-12-09 · **Revisada:** 2026-12-10 · **Apps:** `apps/site`, `apps/links`, `apps/mesas`, `apps/mesas/frontend`, `apps/downloads`, `packages/ui`, `.github/workflows` (tocados pelas PRs do escopo)
+**Origem:** fila de PRs abertas contra `dev` na sessão de 2026-12-09. Esta spec guarda o que `git`/`gh` não medem: decisão, bloqueio e aceite que falta. Estado de PR, CI, branch e merge é medido com `gh`/`git`, não escrito aqui.
 
 ---
 
@@ -9,7 +9,7 @@
 
 1. Ler: `AGENTS.md` inteiro, esta spec. T1 que os itens tocam: `docs/agents/deploy-flow.md` §2 (Vite e site, D084) e §6 (contrato de CI e deploy).
 2. Estado de PR, CI, merge e branch não está nesta spec. Medir com `gh pr view <n>` e `gh run list` antes de agir, porque o estado muda.
-3. Remedir antes de agir. Os números da §2 são de 2026-12-09.
+3. Remedir antes de agir. Os números da §2 são de 2026-12-10.
 4. Não atualizar a PR (`gh pr update-branch`, rebase, push) sem autorização nominal (§3.4).
 5. Agente não pergunta o que está em §3.3. Só para e pergunta no que está em §3.1 e §3.4.
 
@@ -17,66 +17,39 @@
 
 ## 1. Problema
 
-Oito PRs ficaram paradas em `dev`. Cinco são de Dependabot. Três são próprias. Algumas trazem
-mudança de versão com efeito colateral, e o CI de três delas falhou por causa de ambiente, não de
-código. Sem decisão do mantenedor sobre ordem, escopo e fechamento, a fila não anda.
+A fila de PRs do Dependabot e as próprias em `dev` depende de decisão do mantenedor sobre escopo e fechamento. Decisões já tomadas estão em §3.2. Pontos que seguem em aberto:
 
-Pontos de decisão ou bloqueio:
-
-- **Dependabot:** `dompurify`, `http-proxy-middleware`, `react-router`, grupo de `github-actions` e `astro`.
-- **Próprias:** contrato de navegação (T6.1), canonical e lastmod do `site`, SSR isomórfico do `mesas`.
-- **Decisão ligada:** Vite 8 no `site` contraria D084 de `deploy-flow.md` §2.
+- **Dependências:** sobem sem esperar (D-D), com grupo único e cooldown (D-E). Efeito colateral de cada major fica em §2.
+- **Vite 8:** aceito no `site` e `links` (D-A), contraria D084 de `deploy-flow.md` §2 (P1).
+- **Lock e CI:** há formas de regenerar lock e de falhar CI que não funcionam (§2.2).
 
 ---
 
-## 2. Evidência medida (2026-12-09)
+## 2. Evidência e formas medidas (2026-12-10)
 
-### 2.1 Dependabot sem impacto de código
+### 2.1 Vite 8 no `site` e `links`
 
-- **#354 `react-router` 7.18.5 e #355 `http-proxy-middleware` 4.2.2:** `lint`, `test`, `build` e
-  `typecheck` saíram com exit 0. `mesas-frontend` 1287/1287 testes. Notas de versão sem breaking
-  change. Nenhuma função nova útil para o repo.
-- **#356 `dompurify` 3.5.0:** mesmos comandos verdes, mais `content-editor` 132/132 testes.
-  As notas da 3.5.0 mudam `SAFE_FOR_TEMPLATES`, `IN_PLACE`, `CUSTOM_ELEMENT_HANDLING`,
-  `uponSanitizeAttribute` e `RETURN_DOM`. Nenhum deles é usado no repo (medido por busca textual).
-  **Não medido:** se o `input` passado ao sanitize é string ou nó DOM. Isso decide se a mudança de
-  `RETURN_DOM` pesa. Medir antes de aceitar.
+- `astro` 7 exige `vite ^8.3.5`. Com vite 7 e `@astrojs/react` 5.x, o `astro build` falha em `@vitejs/plugin-react` 6.3.1 com `Package subpath ./internal is not defined`.
+- Ajuste adotado: `@astrojs/react` ^7.1.9, `@astrojs/sitemap` ^3.7.7 e `vite` ^8.3.8 em `apps/site` e `apps/links`.
+- Medido no ajuste: HTML do `site` igual ao anterior, salvo +2 `<link rel=preload as=image>`.
+- **Não medido:** se `@astrojs/react` 5.x serve com vite 7 e astro 7. Não é o caminho adotado.
+- **Resíduo:** `vitest` 3 em `@artificio/media` ainda puxa `vite` 7.3.5, só nos testes.
 
-### 2.2 Dependabot com ajuste obrigatório
+### 2.2 Formas que não funcionam
 
-- **#352 grupo `github-actions`:** único ajuste obrigatório é o `version` do input de
-  `trufflehog` em `.github/workflows/secret-scan.yml`. Precisa casar com o action 3.100.1.
-  A linha 39 do mesmo arquivo ainda cita v3.95.5 num exemplo de erro. Não foi alterada.
-  As outras 10 actions do grupo não têm impacto medido.
-- **#351 `astro` 7.4.7:** `astro` 7 exige `vite ^8.3.5`. Com vite 7 e `@astrojs/react` 5.x, o
-  `astro build` falha com `Package subpath ./internal is not defined` (`@vitejs/plugin-react` 6.3.1).
-  Ajuste aplicado no mesmo ramo: `@astrojs/react` ^7.1.9, `@astrojs/sitemap` ^3.7.7 e `vite` ^8.3.8
-  em `apps/site` e `apps/links`.
-  - Medido: `site` build com 47 páginas; 203/203 testes; `lint` e `typecheck` exit 0.
-  - Medido: `links` build com 17 páginas.
-  - Medido: HTML igual, salvo +2 `<link rel=preload as=image>`.
-  - **Não medido:** se `@astrojs/react` 5.x serve com vite 7 e astro 7. Não é o caminho adotado.
-  - **Resíduo:** `vitest` 3 em `@artificio/media` ainda puxa `vite` 7.3.5, só nos testes.
+- **Janela de release do pnpm:** lock do Dependabot com pacote publicado há menos de 24 h falha com `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`. pnpm 11 tem janela padrão de 1 dia e o repo não a configura. Não se muda a janela (§5).
+- **Regenerar lock:** partir do lock de `dev` (`git checkout origin/dev -- pnpm-lock.yaml`) e rodar `pnpm install --lockfile-only` funcionou. O lock regenerado resolve versões acima do título da PR: axios 1.22.0, js-yaml 5.5.1, sharp 0.35.6, zod 4.6.7, sanitize-html 2.18.2, astro 7.4.14, vite 8.4.2, undici 8.14.0.
+- **Push na branch do Dependabot:** dá non-fast-forward quando ele faz rebase. Refazer o lock sobre o head novo.
+- **Commit sem `git add`:** `git commit` depois do `--lockfile-only` sem `git add pnpm-lock.yaml` deixa o lock regenerado fora do commit. O CI falha com `ERR_PNPM_OUTDATED_LOCKFILE` (ocorreu no #351).
+- **zod >= 4.5.0 com `z.preprocess`:** `z.preprocess(v => v ?? [], z.array(...).optional())` devolve `undefined` quando a chave está ausente. Troca usada em `apps/downloads/frontend/src/types/material.ts`: `.nullish().transform`.
+- **Bateria só no backend:** a primeira rodada testou só `apps/downloads/backend` e deixou o frontend de fora. Ver §6.
+- **Auto-merge:** `gh pr merge --auto` falha com `Auto merge is not allowed for this repository` (medido 2026-12-10). Merge é manual, nominal por PR.
 
-### 2.3 Falha de CI de ambiente (#352, #355, #356)
+### 2.3 Riscos e achados
 
-- `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`: pnpm 11 com janela padrão de 24 h. O repo não
-  configura essa janela. O pacote tinha menos de 24 h no momento do run.
-- `ShellCheck SC2337` em `scripts/deploy/*.sh`: vem de base antiga.
-- `pnpm install --frozen-lockfile` passou depois. Re-run disparado. **Resultado não medido.**
-
-### 2.4 Próprias
-
-- **#335 contrato de navegação (T6.1):** `packages/ui` 154/154 testes. Simulando merge com `dev`,
-  158/158 sem conflito. Nitpick do CodeRabbit sobre `regraTopo()` já está coberto por teste.
-  **Bloqueio:** o merge exige atualizar a branch com a base. Isso é ação com autorização nominal,
-  ou usar `--auto`.
-- **#318 canonical e lastmod do `site`:** `git cherry` com `origin/dev` marcou o patch como já
-  presente em `dev`. Rebase não deixou diff.
-  **DECISÃO do mantenedor (2026-12-09): fechar sem merge.**
-- **#316 SSR isomórfico do `mesas`:** Snyk vermelho ("1 test has failed"). O detalhe só aparece no
-  painel do Snyk, com login do mantenedor. Cerca de 28 conflitos com `dev`. O escopo parece maior
-  que o tema: inclui `.claude/*` e `AGENTS.md`. **Não medido:** causa do Snyk.
+- **zod 4.5+, `z.iso.datetime()`:** rejeita minuto sem segundo (`2020-01-01T06:15Z`). `starts_at` em `apps/mesas/backend/src/validators/tableValidators.ts:190` não tem produtor no repo. Cliente externo hipotético recebe 400. Ver P3.
+- **Secret scanning, alerta 1:** Google Maps JS key em fixtures. Ver D-H e P2.
+- **ShellCheck SC2337** em `scripts/deploy/*.sh`: vem de base antiga. Fora de escopo (§5).
 
 ---
 
@@ -84,55 +57,63 @@ Pontos de decisão ou bloqueio:
 
 ### 3.1 Pendências abertas do mantenedor
 
-| # | Pergunta |
+| # | Pendência |
 |---|---|
-| P1 | #316: qual ordem e escopo? Dividir em PR menor, ou seguir como está depois de ver o Snyk? |
-| P2 | `docs/api/generated/api-diff.generated.md`: o arquivo gerado pelo pre-commit está no diff do #351 (medido: breaking=2 em `mesas` contra `dev`). Fica ou sai? |
-| P3 | D084 (`deploy-flow.md` §2, site em Vite 7) fica desatualizado. Reescrever quando ele mandar. |
-| P4 | Resultado do re-run de #354, #355 e #356. Medir ao retomar. |
+| P1 | D084 (`deploy-flow.md` §2, site em Vite 7) está desatualizada pela D-A. Reescrever quando ele mandar. |
+| P2 | Alerta de secret scanning 1 (Google Maps JS key) fica aberto até o mantenedor fechá-lo como "used in tests" (a API não foi tocada) e confirmar no Google Cloud se a chave é dele. Dono não medido; provável vendor OneBookShelf, não medido. |
+| P3 | Risco residual do zod 4.5+ (§2.3): aceitar ou tratar `z.iso.datetime()` sem segundo. Decisão do mantenedor. |
+| P4 | Painel do CodeRabbit pode sobrepor o arquivo: conferir se auto review está desligado lá (D-F vale só no repo). |
+| P5 | Cleanup: worktrees temporárias em `C:\projetos\artificio-wt` (pr-3xx, fix-fixtures, etc.) e branches remotas já mergeadas. Remoção exige autorização nominal (§3.4). |
+| P6 | `docs/api/generated/api-diff.generated.md`: o arquivo gerado pelo pre-commit estava no diff do #351 (medido: breaking=2 em `mesas` contra `dev`). Fica ou sai? Sem resposta registrada. |
 
-### 3.2 Decisões já tomadas por você (2026-12-09)
+### 3.2 Decisões já tomadas pelo mantenedor
 
 | # | Decisão |
 |---|---|
-| D-A | Aceitar Vite 8 no `site` e no `links` (ajuste de §2.2). |
-| D-B | #318 fecha sem merge (§2.4). |
+| D-A | Vite 8 aceito no `site` e no `links`. Motivo em §2.1. |
+| D-B | #318 não entra em `dev` por merge: fechar sem merge. Patch já está em `dev` (medido: `git cherry` marcou `-`). |
+| D-C | #316 não entra por merge: fechar sem merge. SSR, Product+Offer, robots IA, lastmod e canonical já estão em `dev`, em versão mais nova. O único extra é o formulário de contato do mestre, cuja rota não envia e-mail (TODO em `gm.ts:652`). A PR reverteria o guard de canal desconhecido de `dev` (fix spec 106 R17) e traria de volta `cleanupMetricEvents`, que apagava eventos com mais de 48 h; `dev` substituiu por anonymize. Formulário fica como ideia de produto até haver envio real de e-mail. |
+| D-D | Dependências sobem sem esperar ("upar tudo por segurança"). |
+| D-E | Dependabot: grupo npm único `npm-all` (com major) e cooldown de 3 dias. |
+| D-F | CodeRabbit só sob comando: `reviews.auto_review.enabled: false`. |
+| D-G | `verify:api` é opcional. `rtk-enforce` nega o comando; bypass por `ALLOW_VERIFY_API=1`. AGENTS.md sem a linha do commit. |
+| D-H | Alerta de secret scanning 1: placeholder nos 3 fixtures de `apps/downloads/backend/test/fixtures`. O valor continua no histórico (commit a4f437f). Histórico não reescrito. |
+| D-I | Greptile Security fica NEUTRAL e foi aceito. |
 
 ### 3.3 Decisões do agente (executar sem perguntar; ele reverte se quiser)
 
 | # | Decisão |
 |---|---|
-| D-C | Não alterar a linha 39 de `secret-scan.yml` sem pedido. Ela é exemplo de texto, não de comando. Se mudar, mudar junto com o pedido. |
-| D-D | O resíduo de `vitest` 3 em `@artificio/media` fica registrado nesta spec, sem troca de versão. |
+| D-J | Não alterar a linha 39 de `secret-scan.yml`, que é exemplo de texto (cita v3.95.5), sem pedido. Se mudar, mudar junto com o pedido. |
+| D-K | O resíduo de `vitest` 3 em `@artificio/media` fica registrado nesta spec, sem troca de versão. |
 
 ### 3.4 Autorizações (§Autorização: nominais, a cada ação)
 
 | Ação | Quando pedir |
 |---|---|
 | Atualizar a branch de #335 com `dev` | Antes do merge. Nominal |
-| Merge de qualquer PR desta lista | Nominal, por PR |
-| Fechar #318 | Já decidido (D-B). Executar com comando nominal |
-| Commit e push de correção em #352 ou #356 | Nominal |
-| Commit de `api-diff.generated.md` (P2) | Só depois de P2 respondida |
-| Usar o Chrome com sessão dele, ou o painel do Snyk | Nunca sem pedir |
+| Merge de qualquer PR desta lista | Nominal, por PR. Auto-merge indisponível (§2.2) |
+| Fechar sem merge #318 e #316 | Já decidido (D-B, D-C). Executar com comando nominal |
+| Commit e push de correção em PR de Dependabot | Nominal |
+| Commit de `api-diff.generated.md` (P6) | Só depois de P6 respondida |
+| Remover worktree ou branch remota (P5) | Nominal |
+| Usar o Chrome com sessão dele, o painel do Snyk ou o do CodeRabbit | Nunca sem pedir |
 
 ---
 
 ## 4. Requisitos
 
 - **R1** Cada PR do escopo tem desfecho dado pelo mantenedor: merge, fechamento ou correção nomeada.
-- **R2** Dependabot: versão nova só entra com `lint`, `test`, `build` e `typecheck` verdes, medidos
-  localmente, mais a leitura das notas quando houver breaking change.
-- **R3** Falha de CI de ambiente (§2.3) é nomeada, não mascarada. Não se afrouxa gate para passar.
-- **R4** Versão de Vite no `site` e no `links` segue D-A. D084 fica como pendência (P3).
+- **R2** Dependabot: versão nova só entra com `lint`, `test`, `build` e `typecheck` verdes, medidos localmente, mais a leitura das notas quando houver breaking change.
+- **R3** Falha de CI de ambiente (§2.2) é nomeada, não mascarada. Não se afrouxa gate para passar.
+- **R4** Versão de Vite no `site` e no `links` segue D-A. D084 fica como pendência (P1).
+- **R5** Lock regenerado entra no commit: `git add pnpm-lock.yaml` antes de `git commit`, e o método de §2.2.
 
 ---
 
 ## 5. Fora de escopo
 
-Reescrever `deploy-flow.md` §2 antes de o mantenedor mandar. Trocar a versão de `vitest` em
-`@artificio/media`. Mudar a janela de release do pnpm no repo. Corrigir `ShellCheck SC2337` em
-`scripts/deploy/*.sh` sem pedido.
+Reescrever `deploy-flow.md` §2 antes de o mantenedor mandar. Trocar a versão de `vitest` em `@artificio/media`. Mudar a janela de release do pnpm no repo. Corrigir `ShellCheck SC2337` em `scripts/deploy/*.sh` sem pedido.
 
 ---
 
@@ -140,12 +121,9 @@ Reescrever `deploy-flow.md` §2 antes de o mantenedor mandar. Trocar a versão d
 
 Cada item só fecha com o comando rodado e a saída guardada.
 
-- Desfecho de cada PR (R1): `gh pr view <n> --json state,mergeStateStatus` para as 8 PRs, e a
-  decisão de P1 a P4 registrada nesta spec.
-- Dependabot (R2): `rtk pnpm run lint`, `rtk pnpm run test`, `rtk pnpm run build`,
-  `rtk pnpm run typecheck`, um de cada vez, exit 0 em cada.
-- Vite (D-A): `rtk pnpm --filter site run build` com 47 páginas, e `rtk pnpm --filter links run build`
-  com 17 páginas.
-- CI de ambiente (R3): último run de #352, #355 e #356 com resultado medido. Sem resultado, o item
-  fica aberto com o bloqueio nomeado.
-- #335 (§2.4): merge só depois de §3.4 autorizada.
+- Desfecho de cada PR (R1): `gh pr view <n> --json state,mergeStateStatus` para as PRs da lista, e a decisão de cada pendência de §3.1 registrada nesta spec.
+- Dependabot (R2): `rtk pnpm run lint`, `rtk pnpm run test`, `rtk pnpm run build`, `rtk pnpm run typecheck`, um de cada vez, exit 0 em cada. A bateria cobre `apps/downloads/frontend` além do backend. Medir o nome do filtro com `rtk pnpm ls -r --depth -1`.
+- Vite (D-A): `rtk pnpm --filter site run build` com 47 páginas, e `rtk pnpm --filter links run build` com 17 páginas.
+- CI de ambiente (R3): último run de cada PR com resultado medido via `gh run list`. Sem resultado, o item fica aberto com o bloqueio nomeado.
+- Lock (R5): commit com `pnpm-lock.yaml` incluído, e CI sem `ERR_PNPM_OUTDATED_LOCKFILE`.
+- #335: merge só depois de autorizada a ação de §3.4.
