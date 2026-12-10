@@ -37,13 +37,35 @@ const CASES = [
   // Substituição in-place não é leitura.
   { cmd: `sed -i 's/foo/bar/' x.ts`, deny: false },
 
+  // --- verify-api-opcional (2026-12-09: verify:api é opcional, só sob pedido) ---
+  // Todas as formas de invocação negam, com a mensagem de "peça ao mantenedor".
+  { cmd: `pnpm verify:api`, deny: true, rule: 'verify-api-opcional', suggestion: 'peça a ele.' },
+  { cmd: `pnpm run verify:api`, deny: true, rule: 'verify-api-opcional' },
+  { cmd: `rtk pnpm run verify:api`, deny: true, rule: 'verify-api-opcional' },
+  { cmd: `rtk pnpm verify:api`, deny: true, rule: 'verify-api-opcional' },
+  { cmd: `npx tsx scripts/api/verify-api.ts`, deny: true, rule: 'verify-api-opcional' },
+  { cmd: `tsx scripts/api/verify-api.ts`, deny: true, rule: 'verify-api-opcional' },
+  { cmd: `cd apps/mesas && pnpm verify:api`, deny: true, rule: 'verify-api-opcional' },
+  { cmd: `git status && pnpm run verify:api`, deny: true, rule: 'verify-api-opcional' },
+  // Prefixo de variável de ambiente que NÃO é o bypass não pode esconder a forma.
+  { cmd: `ALLOW_VERIFY_API=0 rtk pnpm run verify:api`, deny: true, rule: 'verify-api-opcional' },
+  { cmd: `FOO=1 pnpm verify:api`, deny: true, rule: 'verify-api-opcional' },
+  // Bypass explícito: o mantenedor pediu e a variável vai no próprio comando.
+  { cmd: `ALLOW_VERIFY_API=1 rtk pnpm run verify:api`, deny: false },
+  { cmd: `ALLOW_VERIFY_API=1 npx tsx scripts/api/verify-api.ts`, deny: false },
+  // Bypass não vale para o segmento seguinte da mesma linha.
+  { cmd: `ALLOW_VERIFY_API=1 rtk pnpm run lint; pnpm verify:api`, deny: true, rule: 'verify-api-opcional' },
+  // Outras variáveis antes do bypass não impedem o bypass.
+  { cmd: `FOO=1 ALLOW_VERIFY_API=1 rtk pnpm run verify:api`, deny: false },
+  // Mencionar o comando em texto não é invocá-lo.
+  { cmd: `rtk rg "verify:api" AGENTS.md`, deny: false },
+  { cmd: `echo "pnpm verify:api"`, deny: false },
+
   // --- regras pré-existentes: não podem regredir ---
-  { cmd: `pnpm verify:api`, deny: true, rule: 'pnpm-script-sem-run' },
   { cmd: `pnpm test`, deny: true, rule: 'pnpm-script-sem-run' },
   { cmd: `pnpm run lint`, deny: true, rule: 'script-pesado-sem-rtk' },
   { cmd: `pnpm --filter @artificio/accounts test`, deny: true, rule: 'pnpm-filter' },
   { cmd: `rtk pnpm run lint`, deny: false },
-  { cmd: `rtk pnpm verify:api`, deny: false },
   { cmd: `pnpm install`, deny: false },
   { cmd: `cd apps/accounts && rtk tsc -p tsconfig.json`, deny: false },
   { cmd: `rtk tsc`, deny: true, rule: 'rtk-subcomando-quebrado-no-turbo' },
