@@ -19,7 +19,7 @@
     "@artificio/auth": "workspace:*",
     "@artificio/config": "workspace:*",
     "@artificio/ui": "workspace:*",
-    "axios": "^1.18.0",
+    "axios": "^1.20.0",
     "html2canvas-pro": "^2.0.4",
     "lucide-react": "^1.21.0",
     "react": "^19.2.7",
