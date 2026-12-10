@@ -98,19 +98,20 @@ overrides:
   # Efeito medido em produção (2026-08-28): tela branca ao abrir QUALQUER post e
   # também em `/admin/posts/new` — criar e editar conteúdo indisponíveis.
   #
-  # O piso `1.25.11` é a mais alta das duas já presentes, e satisfaz todas as
-  # faixas declaradas na árvore (`^1.0.0`, `^1.7.1`, `^1.19.3` — nenhum
-  # consumidor declara teto). O `<2` evita um major que mudaria a API do modelo.
-  "prosemirror-model@<1.25.11": ">=1.25.11 <2"
-  # `prosemirror-view` tinha a MESMA duplicata (`1.41.8` via `@blocknote/core`,
-  # `1.42.2` via `@tiptap/pm`), e precisa da própria entrada: unificar só o
-  # `model` deixou o editor ainda quebrado, agora em
+  # O piso é a versão que `@tiptap/pm@3.35.2` (bump do downloads) resolve: se o
+  # override ficasse em `1.25.11`, o `@blocknote/core` (`^1.25.4`) e o tiptap
+  # trariam duas cópias. Piso `1.25.13` = a mais nova que o tiptap usa, e satisfaz
+  # todas as faixas declaradas na árvore (`^1.0.0`, `^1.7.1`, `^1.19.3`, sem teto).
+  # O `<2` evita um major que mudaria a API do modelo.
+  "prosemirror-model@<1.25.13": ">=1.25.13 <2"
+  # `prosemirror-view` tinha a MESMA duplicata, e precisa da própria entrada:
+  # unificar só o `model` deixou o editor ainda quebrado, agora em
   # `DecorationGroup.locals -> undefined.localsInner` — código do `view`, medido
   # no dev server depois do primeiro override. Decoration criada por uma cópia
-  # não é reconhecida pela outra.
+  # não é reconhecida pela outra. Piso `1.44.3` pelo mesmo motivo do `model`.
   #
   # Faixas declaradas na árvore: `^1.0.0`, `^1.9.10`, `^1.32.4`, sem teto.
-  "prosemirror-view@<1.42.2": ">=1.42.2 <2"
+  "prosemirror-view@<1.44.3": ">=1.44.3 <2"
   # NÃO é CVE: é duplicata de instância. O `mesas` declara `react-router@^7.18.5`
   # direto (o import sem `-dom`, spec 102), enquanto `@artificio/analytics` arrasta
   # `react-router-dom@7.18.0` (`^7.18.0` no manifesto), que pina `react-router@7.18.0`
