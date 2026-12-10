@@ -8,6 +8,9 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    # Cooldown de 3 dias: so propoe versao publicada ha 3+ dias (pedido do mantenedor, 2026-12-10).
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "chore(ci)"
     labels:
@@ -35,20 +38,22 @@ updates:
       - "/packages/*"
     schedule:
       interval: weekly
+    # Cooldown de 3 dias: so propoe versao publicada ha 3+ dias (pedido do mantenedor, 2026-12-10).
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "chore(deps)"
     labels:
       - dependencies
       - npm
     open-pull-requests-limit: 10
+    # Grupo unico (pedido do mantenedor, 2026-12-10): substitui o par dev-dependencies /
+    # prod-minor-patch. Inclui major, por isso o PR agrupado pode trazer breaking change.
     groups:
-      dev-dependencies:
-        dependency-type: development
+      npm-all:
+        patterns:
+          - "*"
         update-types:
-          - minor
-          - patch
-      prod-minor-patch:
-        dependency-type: production
-        update-types:
+          - major
           - minor
           - patch
