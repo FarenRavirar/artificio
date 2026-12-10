@@ -4,7 +4,7 @@
 > Bundle machine-readable: `docs/api/generated/artificio-api.bundle.json`.
 > Não editar à mão. Regenerar com `pnpm api:bundle` (faz parte de `pnpm verify:api`).
 
-Total: **498 operações**.
+Total: **499 operações**.
 
 ## accounts (53)
 
@@ -259,7 +259,7 @@ Total: **498 operações**.
 | GET | `/grupo/{slug}` | public-page | none | active | — | Consulta grupo slug |
 | GET | `/healthz` | internal | none | active | — | Consulta healthz |
 
-## mesas (207)
+## mesas (208)
 
 | Método | Path | Scope | Auth | Status | Consumidores | Resumo |
 |--------|------|-------|------|--------|--------------|--------|
@@ -298,6 +298,7 @@ Total: **498 operações**.
 | POST | `/api/v1/admin/discord/import-json/preview` | admin | admin | active | — | Cria ou executa api v1 admin discord import-json preview |
 | POST | `/api/v1/admin/discord/import-json/preview/file` | admin | admin | active | — | Cria ou executa api v1 admin discord import-json preview file |
 | POST | `/api/v1/admin/discord/import-json/reparse` | admin | admin | active | — | Cria ou executa api v1 admin discord import-json reparse |
+| GET | `/api/v1/admin/discord/import-json/runs/{id}` | admin | admin | active | — | Consulta api v1 admin discord import-json runs id |
 | GET | `/api/v1/admin/discord/messages` | admin | admin | active | — | Consulta api v1 admin discord messages |
 | PATCH | `/api/v1/admin/discord/messages/{id}` | admin | admin | active | — | Atualiza api v1 admin discord messages id |
 | POST | `/api/v1/admin/discord/messages/{id}/diagnose-content` | admin | admin | active | — | Cria ou executa api v1 admin discord messages id diagnose-content |

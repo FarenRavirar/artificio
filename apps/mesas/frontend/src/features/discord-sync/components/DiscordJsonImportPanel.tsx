@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { useJsonImport } from '../hooks/useJsonImport';
 import { formatFileSize } from '../draftFormUtils';
 import { ImportResultGrid } from './ImportResultGrid';
+import { ImportAnalysisProgress } from './ImportAnalysisProgress';
 import { JsonPreviewCard } from './JsonPreviewCard';
 import { FileDropzone } from "@artificio/ui";
 import { discordSyncApi, type ReparsePendingResult } from '../api/discordSyncApi';
@@ -13,7 +14,7 @@ interface DiscordJsonImportPanelProps {
 
 export function DiscordJsonImportPanel({ onNavigateToDrafts }: DiscordJsonImportPanelProps) {
   const {
-    rawJson, selectedFile, state, preview, result, errorMessage, isDragOver,
+    rawJson, selectedFile, state, preview, result, analysisProgress, errorMessage, isDragOver,
     acceptPaidTables, setAcceptPaidTables,
     requireExplicitContact, setRequireExplicitContact,
     fileInputRef,
@@ -167,6 +168,10 @@ export function DiscordJsonImportPanel({ onNavigateToDrafts }: DiscordJsonImport
         <div className="rounded-lg bg-red-900/20 border border-red-600/30 p-3">
           <p className="text-red-300 text-sm">{errorMessage}</p>
         </div>
+      )}
+
+      {state === 'analyzing' && result && (
+        <ImportAnalysisProgress result={result} progress={analysisProgress} />
       )}
 
       {state === 'success' && result && (

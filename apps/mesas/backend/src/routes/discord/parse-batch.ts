@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { db } from '../../db/index.js';
 import { requireAdmin } from '../../middleware/auth.js';
-import { processDiscordMessageToDraft, buildContentIndex, resolveReplyContext } from './utils.js';
+import { processDiscordMessageToDraft, buildContentIndex, resolveReplyContext, setImportMessageStatus } from './utils.js';
 import { loadCommunicationPlatformsForParser, loadScenariosForParser, loadSystemsForParser, loadVttPlatformsForParser } from '../../discord/shared.js';
 
 const router = Router();
@@ -49,10 +49,7 @@ router.post('/parse-batch', requireAdmin, async (req: Request, res: Response) =>
         else if (outcome === 'ignored') ignored++;
         else succeeded++; // 'parsed' ou 'reconciled' = válido
       } catch {
-        await db.updateTable('discord_import_messages')
-          .set({ status: 'error', parse_error: 'Erro no parse em lote', updated_at: new Date() })
-          .where('id', '=', message.id)
-          .execute();
+        await setImportMessageStatus(message, { status: 'error', parse_error: 'Erro no parse em lote' });
         failed++;
       }
     }

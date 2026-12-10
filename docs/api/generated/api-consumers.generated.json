@@ -1,7 +1,7 @@
 {
   "metadata": {
-    "total": 300,
-    "uniqueEndpoints": 275,
+    "total": 301,
+    "uniqueEndpoints": 276,
     "byApp": {
       "accounts-frontend": {
         "total": 8,
@@ -38,15 +38,15 @@
         }
       },
       "mesas-frontend": {
-        "total": 182,
+        "total": 183,
         "byConfidence": {
           "medium": 75,
-          "high": 107
+          "high": 108
         },
         "byPattern": {
           "unknown": 4,
           "template-literal": 69,
-          "service-wrapper": 48,
+          "service-wrapper": 49,
           "literal": 61
         }
       },
@@ -1156,7 +1156,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.importJson",
-      "line": 128
+      "line": 211
     },
     {
       "app": "mesas-frontend",
@@ -1166,7 +1166,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.importFile",
-      "line": 111
+      "line": 196
     },
     {
       "app": "mesas-frontend",
@@ -1176,7 +1176,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.previewJson",
-      "line": 77
+      "line": 160
     },
     {
       "app": "mesas-frontend",
@@ -1186,7 +1186,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.previewFile",
-      "line": 162
+      "line": 246
     },
     {
       "app": "mesas-frontend",
@@ -1196,7 +1196,17 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.reparsePending",
-      "line": 35
+      "line": 36
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/discord-sync/hooks/useJsonImport.ts",
+      "method": "GET",
+      "endpoint": "/api/v1/admin/discord/import-json/runs/:param",
+      "confidence": "high",
+      "pattern": "service-wrapper",
+      "wrapper": "discordSyncApi.getImportRun",
+      "line": 93
     },
     {
       "app": "mesas-frontend",
@@ -2336,7 +2346,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authenticatedFetch",
-      "line": 579
+      "line": 601
     },
     {
       "app": "mesas-frontend",

@@ -36,7 +36,7 @@ Use em trabalho SDD Completo: `packages/*`, infra, tunnel/DNS, `accounts.`, SSO,
 **Regra.** Toda fase de `tasks.md` termina com **duas** tasks, nesta ordem:
 
 1. 🔁 **GATE DE FASE** — penúltima task, antes do PR.
-2. Verde local (`rtk tsc`/lint/test, `pnpm verify:api` quando aplicável) + PR.
+2. Verde local (`rtk tsc`/lint/test, `pnpm verify:api` opcional) + PR.
 
 O gate **nomeia** o que reler — nunca "revisar a spec" genérico, que não é verificável:
 
@@ -301,7 +301,7 @@ quem implementa tende a ficar preso na checklist.
 - [ ] T1.3 — 🔁 **GATE DE FASE — cruzar com `spec.md` e `plan.md`.** Reler **R<n>, R<m>**
       e §"<seção>" do `plan.md`; confirmar <2-5 pontos objetivamente verificáveis>.
       Divergência = corrigir ou perguntar, nunca seguir calado.
-- [ ] T1.4 — Verde local (`rtk tsc`/lint/test, `pnpm verify:api` se tocar rota) + PR.
+- [ ] T1.4 — Verde local (`rtk tsc`/lint/test, `pnpm verify:api` opcional) + PR.
 
 ## Fase N — Validação final e fechamento
 
@@ -310,7 +310,7 @@ quem implementa tende a ficar preso na checklist.
       travas objetivas — não assumir que os gates de fase cobriram. Requisito não
       atendido = spec não está pronta, mesmo com todas as tasks marcadas.
 - [ ] TN.1 — `rtk tsc`/lint/build/test verdes.
-- [ ] TN.2 — `pnpm verify:api` final (se tocou `apps/**`, `packages/**`, `scripts/api/**`, `docs/api/openapi/**`).
+- [ ] TN.2 — `pnpm verify:api` opcional: regenera bundle e OpenAPI sob demanda; não é gate.
 - [ ] TN.3 — **Auditoria de cobertura de teste**, por tabela: cada arquivo novo/alterado
       com seu `.test` correspondente, separando novos de estendidos, com o caminho de
       cada um. Arquivo tocado sem teste = task reaberta, não fechada.

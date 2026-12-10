@@ -1195,6 +1195,15 @@ export interface DiscordImportRunsTable {
   messages_failed: Generated<number>;
   note: string | null;
   created_by: string | null;
+  // Migration 169: análise assíncrona da rodada (status + progresso)
+  status: Generated<'running' | 'done' | 'failed'>;
+  parse_total: Generated<number>;
+  parse_done: Generated<number>;
+  parse_discarded: Generated<number>;
+  parse_ignored: Generated<number>;
+  parse_errors: Generated<number>;
+  error_message: string | null;
+  updated_at: Generated<Date>;
 }
 
 export type DiscordImportRun = Selectable<DiscordImportRunsTable>;

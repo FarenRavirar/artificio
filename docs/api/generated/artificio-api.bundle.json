@@ -7,10 +7,10 @@
     "downloads": 108,
     "glossario": 50,
     "links": 22,
-    "mesas": 207,
+    "mesas": 208,
     "site": 58
   },
-  "total": 498,
+  "total": 499,
   "operations": [
     {
       "app": "accounts",
@@ -3360,6 +3360,18 @@
       "auth": "admin",
       "consumers": [],
       "operationId": "postapi_v1_admin_discord_import_json_reparse"
+    },
+    {
+      "app": "mesas",
+      "method": "GET",
+      "path": "/api/v1/admin/discord/import-json/runs/{id}",
+      "summary": "Consulta api v1 admin discord import-json runs id",
+      "owner": "mesas",
+      "scope": "admin",
+      "status": "active",
+      "auth": "admin",
+      "consumers": [],
+      "operationId": "getapi_v1_admin_discord_import_json_runs_id"
     },
     {
       "app": "mesas",

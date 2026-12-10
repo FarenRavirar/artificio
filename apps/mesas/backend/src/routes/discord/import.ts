@@ -7,6 +7,8 @@ import { validateReparseMessageIds, buildContentIndex, reparseOneMessage, record
 import { uploadJsonFile } from './preview.js';
 import { loadCommunicationPlatformsForParser, loadScenariosForParser, loadSystemsForParser, loadVttPlatformsForParser } from '../../discord/shared.js';
 import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
+import { createImportRun, scheduleImportRun, type ImportParseFn, type ImportRunMetrics, type ImportRunProgress } from '../../discord/importRunRunner.js';
+import { isUuid } from '../../utils/validation.js';
 
 const router = Router();
 
@@ -27,16 +29,21 @@ async function respondImportSuccess(
   userId: string | undefined,
   autoParse?: { total: number; parsed: number; discarded: number; ignored: number; errors: number },
   truncationWarning?: string,
+  // run: 202 (análise em segundo plano; o runner grava as métricas na própria linha);
+  // null: fallback sem rodada (import já commitado; registra aqui, como o síncrono).
+  run?: { id: string; status: 'running' } | null,
 ): Promise<void> {
-  recordImportRun({
-    sourceKind: 'discord_chat_exporter_json' as const,
-    totalMessages: result.total,
-    draftsCreated: result.inserted,
-    draftsUpdated: result.updated,
-    messagesIgnored: result.ignored,
-    messagesFailed: result.failed,
-    userId,
-  }).catch(() => {});
+  if (!run) {
+    recordImportRun({
+      sourceKind: 'discord_chat_exporter_json' as const,
+      totalMessages: result.total,
+      draftsCreated: result.inserted,
+      draftsUpdated: result.updated,
+      messagesIgnored: result.ignored,
+      messagesFailed: result.failed,
+      userId,
+    }).catch(() => {});
+  }
   // Achado do mantenedor (2026-07-16): scan de duplicata era só manual (botão
   // "Checar duplicatas" na aba Duplicatas) — mantenedor não quer clicar toda
   // importação. Dispara fire-and-forget (não atrasa a resposta HTTP) só quando
@@ -46,17 +53,51 @@ async function respondImportSuccess(
   // Awaited: a resposta só sai com o scan commitado, então a lista já mostra o par. Falha do scan
   // só loga (o trigger não lança); o import já está commitado e não é desfeito.
   if ((autoParse?.parsed ?? 0) + (autoParse?.discarded ?? 0) > 0) await triggerTableDuplicateScan('json-import');
-  res.json({
-    data: {
-      total: result.total,
-      inserted: result.inserted,
-      updated: result.updated,
-      ignored: result.ignored,
-      failed: result.failed,
-      auto_parse: autoParse ?? null,
-      warning: truncationWarning ?? null,
-    },
-  });
+  const data = {
+    total: result.total,
+    inserted: result.inserted,
+    updated: result.updated,
+    ignored: result.ignored,
+    failed: result.failed,
+    auto_parse: autoParse ?? null,
+    warning: truncationWarning ?? null,
+  };
+  // Análise em segundo plano: 202 com o run; o cliente acompanha em GET /import-json/runs/:id.
+  if (run) {
+    res.status(202).json({ data: { ...data, run } });
+    return;
+  }
+  // Fallback (run null) traz a chave run: null; o caminho síncrono não a traz.
+  res.json({ data: run === null ? { ...data, run: null } : data });
+}
+
+// Import com análise: cria o run, responde 202 e só depois roda a análise (fila em memória).
+// Só usado quando há mensagens para analisar; o resto continua síncrono.
+async function respondImportWithAsyncParse(
+  res: Response,
+  result: { total: number; inserted: number; updated: number; ignored: number; failed: number; importedMessages?: { channelId: string; messageId: string }[] },
+  userId: string | undefined,
+  truncationWarning: string | undefined,
+  parse: ImportParseFn,
+): Promise<void> {
+  let runId: string;
+  try {
+    runId = await createImportRun({ parseTotal: result.importedMessages?.length ?? 0, userId });
+  } catch (err) {
+    // Import já commitado: responde 200 sem análise; as mensagens seguem pending (POST /import-json/reparse).
+    console.error('[import-json] rodada não criada', err instanceof Error ? err.message : 'unknown error');
+    await respondImportSuccess(res, result, userId, undefined, truncationWarning, null);
+    return;
+  }
+  const metrics: ImportRunMetrics = {
+    totalMessages: result.total,
+    draftsCreated: result.inserted,
+    draftsUpdated: result.updated,
+    messagesIgnored: result.ignored,
+    messagesFailed: result.failed,
+  };
+  await respondImportSuccess(res, result, userId, undefined, truncationWarning, { id: runId, status: 'running' });
+  void scheduleImportRun(runId, parse, metrics);
 }
 
 function shouldAutoParse(raw: unknown): boolean {
@@ -98,11 +139,14 @@ function readRequireExplicitContact(raw: unknown): boolean {
 // somando os totais de todos os lotes.
 const AUTO_PARSE_BATCH_SIZE = 500;
 
-async function autoParsePendingImportedMessages(
+// onProgress (opcional, usado pela análise assíncrona): `done` conta mensagens importadas já tratadas,
+// inclusive as que não estavam mais pending (puladas), então chega em `importedMessages.length` no fim.
+export async function autoParsePendingImportedMessages(
   userId: string | undefined,
   importedMessages: { channelId: string; messageId: string }[] | undefined,
   acceptPaidTables = true,
   requireExplicitContact = false,
+  onProgress?: (progress: ImportRunProgress) => Promise<void>,
 ): Promise<{ total: number; parsed: number; discarded: number; ignored: number; errors: number }> {
   if (!importedMessages?.length) {
     return { total: 0, parsed: 0, discarded: 0, ignored: 0, errors: 0 };
@@ -113,6 +157,7 @@ async function autoParsePendingImportedMessages(
   let discarded = 0;
   let ignored = 0;
   let errors = 0;
+  let done = 0;
 
   // Catálogos carregados uma vez fora do loop de batches — não mudam entre
   // iterações da mesma requisição, recarregar por batch é N+1 evitável.
@@ -140,7 +185,10 @@ async function autoParsePendingImportedMessages(
 
     const contentIndex = buildContentIndex(messages);
     total += messages.length;
+    // Importadas que não estão mais pending não entram na análise: contam como tratadas.
+    done += batch.length - messages.length;
 
+    // Sequencial de propósito: uma mensagem por vez, para não pesar no banco (limite de CPU do mesas-db).
     for (const message of messages) {
       const outcome = await reparseOneMessage(message, contentIndex, userId, acceptPaidTables, systems, {
         vttPlatforms,
@@ -151,6 +199,8 @@ async function autoParsePendingImportedMessages(
       else if (outcome === 'discarded') discarded++;
       else if (outcome === 'ignored') ignored++;
       else if (outcome !== 'skipped') parsed++;
+      done++;
+      await onProgress?.({ done, total: importedMessages.length, discarded, ignored, errors });
     }
   }
 
@@ -169,6 +219,11 @@ router.post('/', requireAdmin, async (req: Request, res: Response) => {
     const acceptPaidTables = readAcceptPaidTables(req.body);
     const requireExplicitContact = readRequireExplicitContact(req.body);
     const result = await importDiscordChatExporterJson(extracted.payload);
+    // Análise pesada (~5 s por mensagem) passa do timeout do proxy (60 s): roda em segundo plano.
+    if (autoParse && result.importedMessages?.length) {
+      return respondImportWithAsyncParse(res, result, req.user?.userId, extracted.truncationWarning, (onProgress) =>
+        autoParsePendingImportedMessages(req.user?.userId, result.importedMessages, acceptPaidTables, requireExplicitContact, onProgress));
+    }
     const autoParseResult = autoParse ? await autoParsePendingImportedMessages(req.user?.userId, result.importedMessages, acceptPaidTables, requireExplicitContact) : undefined;
 
     return respondImportSuccess(res, result, req.user?.userId, autoParseResult, extracted.truncationWarning);
@@ -191,6 +246,11 @@ router.post('/file', requireAdmin, uploadJsonFile, async (req: Request, res: Res
     const acceptPaidTables = readAcceptPaidTables(req.body);
     const requireExplicitContact = readRequireExplicitContact(req.body);
     const result = await importDiscordChatExporterJson(parsed.parsed);
+    // Análise pesada (~5 s por mensagem) passa do timeout do proxy (60 s): roda em segundo plano.
+    if (autoParse && result.importedMessages?.length) {
+      return respondImportWithAsyncParse(res, result, req.user?.userId, parsed.truncationWarning, (onProgress) =>
+        autoParsePendingImportedMessages(req.user?.userId, result.importedMessages, acceptPaidTables, requireExplicitContact, onProgress));
+    }
     const autoParseResult = autoParse ? await autoParsePendingImportedMessages(req.user?.userId, result.importedMessages, acceptPaidTables, requireExplicitContact) : undefined;
 
     return respondImportSuccess(res, result, req.user?.userId, autoParseResult, parsed.truncationWarning);
@@ -303,6 +363,41 @@ router.post('/reparse', requireAdmin, async (req: Request, res: Response) => {
     });
   } catch (error: unknown) {
     respondImportError(res, error);
+  }
+});
+
+// GET /import-json/runs/:id — progresso da análise assíncrona de uma rodada de import
+router.get('/runs/:id', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const id = req.params.id;
+    if (!isUuid(id)) return res.status(400).json({ error: 'ID de rodada inválido.' });
+
+    const run = await db.selectFrom('discord_import_runs')
+      .select(['id', 'status', 'parse_total', 'parse_done', 'parse_discarded', 'parse_ignored', 'parse_errors', 'drafts_created', 'error_message'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    if (!run) return res.status(404).json({ error: 'Rodada não encontrada.' });
+
+    // parsed derivado: tratadas menos descartadas, ignoradas e com erro (nunca negativo).
+    const parsed = Math.max(0, run.parse_done - run.parse_discarded - run.parse_ignored - run.parse_errors);
+
+    return res.json({
+      data: {
+        id: run.id,
+        status: run.status,
+        parse_total: run.parse_total,
+        parse_done: run.parse_done,
+        discarded: run.parse_discarded,
+        ignored: run.parse_ignored,
+        errors: run.parse_errors,
+        parsed,
+        drafts_created: run.drafts_created,
+        error_message: run.error_message,
+      },
+    });
+  } catch (error: unknown) {
+    console.error('[GET import-json/runs]', error instanceof Error ? error.message : 'unknown error');
+    return res.status(500).json({ error: 'Erro ao consultar rodada de importação.' });
   }
 });
 
