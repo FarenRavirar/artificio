@@ -46,6 +46,46 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Historico completo: o turbo --affected precisa da base (origin/<base> em PR,
+          # github.event.before em push) para calcular o diff.
+          fetch-depth: 0
+
+      # lint/build/typecheck/test rodam so no afetado. Base invalida ou ausente => sem
+      # --affected (tudo roda). Nunca pula em silencio: o aviso fica no log.
+      - name: Resolve base do afetado
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=""
+          if [ "$EVENT" = "pull_request" ]; then
+            base="origin/$BASE_REF"
+          elif [ "$EVENT" = "push" ]; then
+            base="$BEFORE"
+          fi
+          # Zeros (primeiro push de branch) nao resolvem como commit: caem no fallback.
+          if [ -n "$base" ] && ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+            base=""
+          fi
+          if [ -z "$base" ]; then
+            echo "::warning::base do --affected nao resolvida ($EVENT): rodando TUDO sem --affected."
+            echo "TURBO_AFFECTED=" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          # Fora de apps/, packages/ e doc (raiz, tsconfig, .github, scripts/ci) o grafo do
+          # turbo nao enxerga: --affected daria zero tarefas e o gate passaria sem testar.
+          outside=$(git diff --name-only "$base" HEAD | grep -vE '^$' | grep -vE '^(apps/|packages/|docs/|specs/|.*\.md$)' || true)
+          if [ -n "$outside" ]; then
+            echo "::notice::arquivo fora de apps/ e packages/ mudou; rodando TUDO sem --affected. Ex.:"
+            echo "$outside" | head -5
+            echo "TURBO_AFFECTED=" >> "$GITHUB_ENV"
+          else
+            echo "base do --affected: $base ($EVENT)"
+            echo "TURBO_SCM_BASE=$base" >> "$GITHUB_ENV"
+            echo "TURBO_AFFECTED=--affected" >> "$GITHUB_ENV"
+          fi
 
       - name: Setup pnpm
         # Versao vem do `packageManager` do package.json; retry contra o bug do
@@ -69,15 +109,38 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      - name: Ha tarefa afetada?
+        # Zero tarefas (so docs/specs/md) => AFFECTED_ANY=false e os checks de codigo pulam
+        # com nota. Sem base (TURBO_AFFECTED vazio) => true, tudo roda.
+        run: |
+          set -euo pipefail
+          if [ -z "$TURBO_AFFECTED" ]; then
+            any=true
+          else
+            n=$(pnpm -w turbo run build --affected --dry=json | jq '.tasks | length')
+            echo "tarefas afetadas: $n"
+            if [ "$n" -gt 0 ]; then any=true; else any=false; fi
+          fi
+          echo "AFFECTED_ANY=$any" >> "$GITHUB_ENV"
+
       - name: Lint
         # Spec 035 (BL-CI-ESLINT-FLAT-CONFIG): eslint.config.js criados em packages/auth e
         # packages/content. Lint agora e gate obrigatorio (sem continue-on-error).
-        run: pnpm -w turbo run lint --cache-dir=.turbo
+        run: pnpm -w turbo run lint ${TURBO_AFFECTED:+--affected} --cache-dir=.turbo
 
       - name: Build
+        run: pnpm -w turbo run build ${TURBO_AFFECTED:+--affected} --cache-dir=.turbo
+
+      # Os smokes abaixo leem `dist` de pacotes que o --affected pode nao ter construido
+      # (medido: sem dist, smoke:cjs-exports e `pnpm --filter @artificio/accounts test` falham).
+      # Por isso, quando ha afetado, o build vai completo (com cache, o custo e so o que faltou).
+      - name: Build completo para os smokes que leem dist
+        if: env.AFFECTED_ANY == 'true'
         run: pnpm -w turbo run build --cache-dir=.turbo
 
       - name: CJS workspace exports smoke
+        # Sem tarefa afetada (docs/specs) nao ha codigo novo para checar: pula, com nota no log.
+        if: env.AFFECTED_ANY == 'true'
         run: pnpm smoke:cjs-exports
 
       # Gate de nao-regressao do design system: falha so se a divergencia contra
@@ -85,6 +148,8 @@ jobs:
       # morto (555 achados hoje); o que impede a recorrencia e travar o crescimento.
       # Baixou de proposito? `pnpm ui:fidelity:baseline` regrava o retrato.
       - name: UI fidelity gate (design system)
+        # Sem tarefa afetada (docs/specs) nao ha codigo novo para checar: pula, com nota no log.
+        if: env.AFFECTED_ANY == 'true'
         run: pnpm ui:fidelity:gate
 
       # Carrega cada Proxy lazy de `db` e confere que `db.fn` chega com os 11
@@ -95,6 +160,8 @@ jobs:
       # build, typecheck e os 114 testes passaram verdes — `bind` e valido em
       # TS e nenhum teste tocava a rota. So um smoke de runtime pega isto.
       - name: DB Proxy callable modules smoke
+        # Sem tarefa afetada (docs/specs) nao ha codigo novo para checar: pula, com nota no log.
+        if: env.AFFECTED_ANY == 'true'
         env:
           DATABASE_URL: postgres://smoke:smoke@127.0.0.1:5432/smoke
           PROD_DB_URL: postgres://smoke:smoke@127.0.0.1:5432/smoke
@@ -107,6 +174,8 @@ jobs:
       # MESAS_TEST_DATABASE_URL). Este guard e' estatico e cobre o UNICO lado que
       # nenhum gate cobria: backend <-> espelho do frontend.
       - name: Espelho da regra de visibilidade de mesa (G-E)
+        # Sem tarefa afetada (docs/specs) nao ha codigo novo para checar: pula, com nota no log.
+        if: env.AFFECTED_ANY == 'true'
         run: pnpm smoke:visibility-mirror
 
       # G-F (spec 102, T5.2): o `price` do JSON-LD tem de vir de `price_value`, nunca do
@@ -115,6 +184,8 @@ jobs:
       # pago em ~95% dos casos, divergente do HTML visivel, que e' o que a acao manual de
       # structured data pune. O JSON-LD continuaria valido; so mentiria.
       - name: Origem do preco no JSON-LD de mesa (G-F)
+        # Sem tarefa afetada (docs/specs) nao ha codigo novo para checar: pula, com nota no log.
+        if: env.AFFECTED_ANY == 'true'
         run: pnpm smoke:jsonld-price-source
 
       # G-A (spec 102, T5.2): canonical de post apontando para outra URL tira a pagina
@@ -122,6 +193,8 @@ jobs:
       # UPDATE em producao. Nenhum teste quebrava e a pagina abria normal — o dano
       # acontecia inteiro dentro do indice de busca.
       - name: Canonical dos posts do site (G-A)
+        # Sem tarefa afetada (docs/specs) nao ha codigo novo para checar: pula, com nota no log.
+        if: env.AFFECTED_ANY == 'true'
         run: pnpm smoke:post-canonical
 
       # Confere que o passo seguinte tem o que checar: pacote com teste que
@@ -130,6 +203,8 @@ jobs:
       # e a mesma lacuna já voltou duas vezes por esse caminho (spec 088 e
       # PR #243). Roda antes do typecheck porque é ele que este gate protege.
       - name: Cobertura de typecheck sobre arquivos de teste
+        # Sem tarefa afetada (docs/specs) nao ha codigo novo para checar: pula, com nota no log.
+        if: env.AFFECTED_ANY == 'true'
         run: pnpm smoke:test-typecheck-coverage
 
       # Roda depois do build (precisa dos `.d.ts` dos pacotes) e cobre o que o
@@ -137,7 +212,7 @@ jobs:
       # de propósito. Sem este passo, erro de tipo em teste de pacote não
       # aparecia em nenhum gate (achado de review, PR #243).
       - name: Typecheck (inclui arquivos de teste)
-        run: pnpm -w turbo run typecheck --concurrency=4 --cache-dir=.turbo
+        run: pnpm -w turbo run typecheck ${TURBO_AFFECTED:+--affected} --concurrency=4 --cache-dir=.turbo
 
       - name: Test
         env:
@@ -154,9 +229,11 @@ jobs:
         # do Actions é menor que a máquina local, então o limite importa MAIS aqui.
         # Precisa ser repetido porque este passo chama o turbo direto, sem passar
         # pelo script `test` da raiz que já carrega o flag (achado de review, PR #243).
-        run: pnpm -w turbo run test --concurrency=4 --env-mode=loose --cache-dir=.turbo
+        run: pnpm -w turbo run test ${TURBO_AFFECTED:+--affected} --concurrency=4 --env-mode=loose --cache-dir=.turbo
 
       - name: Downloads migrations 034/035 on PostgreSQL 16
+        # Sem tarefa afetada (docs/specs) nao ha codigo novo para checar: pula, com nota no log.
+        if: env.AFFECTED_ANY == 'true'
         env:
           MIGRATION_POSTGRES_TEST_URL: postgres://admin:admin@localhost:5432/artificio_test
         run: pnpm --filter @artificio/downloads-backend test:migrations:postgres
@@ -171,6 +248,8 @@ jobs:
       # Roda depois do `Test` de propósito: banco dedicado, recriado do zero, e
       # uma falha aqui não deve mascarar falha da suíte principal.
       - name: Accounts community tests on PostgreSQL 16
+        # Sem tarefa afetada (docs/specs) nao ha codigo novo para checar: pula, com nota no log.
+        if: env.AFFECTED_ANY == 'true'
         env:
           COMMUNITY_TEST_ADMIN_URL: postgres://admin:admin@localhost:5432/artificio_test
         run: |
@@ -186,6 +265,8 @@ jobs:
       # review, PR #315). Usa tabela TEMP, então não toca schema de negócio e pode
       # reaproveitar o banco de teste já criado acima.
       - name: Mesas visibility equivalence on PostgreSQL 16
+        # Sem tarefa afetada (docs/specs) nao ha codigo novo para checar: pula, com nota no log.
+        if: env.AFFECTED_ANY == 'true'
         env:
           MESAS_TEST_DATABASE_URL: postgres://admin:admin@localhost:5432/artificio_test
         run: pnpm --filter @artificio/mesas-backend test -- src/utils/tableVisibility.equivalence.test.ts

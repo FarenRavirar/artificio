@@ -391,8 +391,8 @@ tomada sobre informação errada.
 2. Abrir PR para `dev` (ready for review, não draft).
 3. `pr-checks.yml` roda: `_lint-shell.yml` (ShellCheck + actionlint) e
    `_enforce-migration-dir.yml` (SQL só em `apps/<modulo>/database/`).
-4. `deploy.yml` roda CI em PR (matrix por módulo do `.github/deploy-manifest.json`),
-   chamando `_deploy-module.yml` com `deploy=false`.
+4. `deploy.yml` monta a matrix por módulo (`.github/deploy-manifest.json`) e o job
+   `CI <módulo>` roda só se o módulo foi afetado — ver "CI só do afetado" abaixo.
 5. Merge para `dev` só após revisão; beta roda em `<CLONE_BETA>`.
 6. Deploy real só por `workflow_dispatch` em `deploy.yml` (`module=<m>` +
    `mode=deploy`), ou por push em `dev` quando o manifesto permitir
@@ -427,8 +427,38 @@ com `gh run list --workflow=deploy.yml --branch=main --limit=5`.
 
 ### `deploy.yml` só deploya se `deploy_paths` mudar
 
-Docs, specs e governança nunca disparam deploy real — CI roda, `deploy=false`.
+Docs, specs e governança nunca disparam deploy real nem `CI <módulo>` (`ci=false`).
 Conferir com `gh run view <RUN_ID> --log | grep "deploy="`.
+
+### CI só do afetado
+
+Regra do mantenedor: CI roda só quando algo que ele cobre mudou. Dois mecanismos:
+
+- **`ci.yml` (lint + build + test):** `turbo run ... --affected`. Base em `ci.yml` step
+  "Resolve base do afetado": PR → `origin/<base_ref>` (checkout com `fetch-depth: 0`);
+  push → `github.event.before`. Sem base válida (vazia, zeros, fora do clone) **ou** com
+  arquivo fora de `apps/`, `packages/`, `docs/`, `specs/` e `*.md` (raiz, tsconfig,
+  `.github`, `scripts/ci`), roda **tudo sem `--affected`**, com `::warning::`/`::notice::`
+  no log. Motivo medido: o grafo do turbo não vê esses arquivos; commit que tocou só
+  `.github/workflows/ci.yml` (`c1f6b4a`) daria zero tarefas e passaria sem testar nada.
+  Zero tarefas afetadas (só docs) → step "Ha tarefa afetada?" põe `AFFECTED_ANY=false`:
+  os smokes que leem `dist`/código pulam com nota no log.
+- **Smokes que leem `dist`:** `smoke:cjs-exports`, `pnpm --filter @artificio/accounts test`
+  falham sem `dist` (medido). Por isso, com afetado, o step "Build completo para os smokes"
+  constrói tudo (cache do turbo torna o custo baixo). Isto é o limite: smoke de código
+  pula só em PR de docs; em PR de código, todos rodam.
+- **`deploy.yml` → `CI <módulo>`:** o build-matrix marca `ci=true` se o módulo foi
+  afetado: arquivo em `apps/<x>` dentro do `deploy_paths` do módulo; qualquer arquivo
+  fora de `apps/`, `docs/`, `specs/` e `*.md` (ex.: `packages/**`, raiz, `.github`,
+  `scripts`) afeta todos os módulos. `dispatch` e `deploy=true` sempre `ci=true`.
+  `ci=false` deixa o job `skipped`.
+
+Por que o check obrigatório `lint + build + test` continua sempre disparando: check
+exigido sem status reportado fica `expected` (aguardando) e bloqueia o merge. Job pulado
+por `if:` reporta `Success` e não bloqueia ("A job that is skipped will report its status
+as Success. It will not prevent a pull request from merging, even if it is a required
+check", docs GitHub, about-status-checks). Por isso o job existe em todo PR e só executa menos.
+Segurança (codeql, semgrep, osv, secret-scan, dependency-review) segue sempre rodando.
 
 ### Workflows
 
@@ -443,8 +473,8 @@ Conferir com `gh run view <RUN_ID> --log | grep "deploy="`.
 | `break-glass-deploy-prod.yml` | Emergência rastreada; chama `_deploy-module.yml` direto | Só `workflow_dispatch` com `BREAK_GLASS` |
 
 Path-filters raiz (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
-`turbo.json`) já cobertos no `deploy.yml` consolidado. O gating fino por módulo
-vem do manifesto (`deploy_paths`).
+`turbo.json`) já cobertos no `deploy.yml` consolidado. O gating do `CI <módulo>` por
+módulo está em "CI só do afetado" (usa `deploy_paths`).
 
 ### Casos por módulo
 
