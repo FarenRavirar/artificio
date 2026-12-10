@@ -68,9 +68,9 @@
     "jsonrepair": "^3.13.3",
     "jsonwebtoken": "^9.0.3",
     "kysely": "^0.29.2",
-    "multer": "^2.2.0",
+    "multer": "^2.5.0",
     "pg": "^8.20.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",
