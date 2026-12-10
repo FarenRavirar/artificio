@@ -145,3 +145,6 @@ allowBuilds:
   sharp: true
   bcrypt: true
   esbuild: true
+# js-yaml@5.6.0: janela de 24h furada por decisão do mantenedor (2026-12-10); remover quando passar 2026-12-10T16:32Z
+minimumReleaseAgeExclude:
+  - js-yaml@5.6.0
