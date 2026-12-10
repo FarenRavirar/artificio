@@ -35,6 +35,28 @@ const CWD_MARKER = /(^|\s)(cd\s+\S+\s*&&\s*)?/;
 // regra genérica produziria `rtk pnpm run --filter x test` (ordem inválida).
 const RULES = [
   {
+    // verify:api é OPCIONAL (AGENTS.md §Diagnóstico local e §PR, Commit e Push;
+    // decisão do mantenedor, 2026-12-09): não é gate de commit nem de CI. Mesmo
+    // assim agentes o rodaram por causa do texto antigo do AGENTS.md e de
+    // prompts, e cada rodada custou minutos de bundle/OpenAPI.
+    //
+    // Bypass: prefixo `ALLOW_VERIFY_API=1` no próprio comando (só para aquele
+    // comando; nada fica exportado no shell). O bypass sai do `test`, não do
+    // `allow`: a lista de prefixos de ambiente não consome `ALLOW_VERIFY_API=1`,
+    // então o segmento com esse prefixo não casa. Assim `ALLOW_VERIFY_API=1 x;
+    // pnpm verify:api` continua negado no segundo segmento, e `ALLOW_VERIFY_API=0`
+    // também nega. O `allow` fica sem casar nada (`(?!)`) porque a regra já decide
+    // pelo `test`; o loop abaixo exige a chave.
+    //
+    // shortcut: `ALLOW_VERIFY_API=1 pnpm run verify:api` (sem rtk) passa cru:
+    // as regras de pnpm também não enxergam prefixo de variável de ambiente.
+    name: 'verify-api-opcional',
+    test: /(^|[;&|]\s*)(?:(?!ALLOW_VERIFY_API=1\s)[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:rtk\s+)?(?:pnpm\s+(?:run\s+)?verify:api\b|(?:npx\s+)?tsx\s+scripts[/\\]api[/\\]verify-api\b)/,
+    allow: /(?!)/,
+    fix: () => 'pedir ao mantenedor; só se ele pedir: ALLOW_VERIFY_API=1 rtk pnpm run verify:api',
+    why: 'verify:api é opcional (AGENTS.md): só roda se o mantenedor pedir; peça a ele.',
+  },
+  {
     // Medido em 2026-08-07 com `rtk hook check` (rtk 0.44.0): `cat`, `head` e
     // `tail` SÃO reescritos pela camada 1 (viram `rtk read` com --max-lines /
     // --tail-lines), mas `sed -n 'N,Mp'` e `awk 'NR<N'` devolvem "No rewrite".
