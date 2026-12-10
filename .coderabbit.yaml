@@ -6,13 +6,15 @@ reviews:
     - "!.claude/**"
 
   auto_review:
-    # Todo commit novo dispara review, e review COMPLETA — decisão do mantenedor
+    # Auto-review desligado por pedido do mantenedor (2026-12-10): só roda sob comando.
+    # Antes: todo commit novo disparava review, e review COMPLETA — decisão do mantenedor
     # (2026-09-02), depois de o bot pausar sozinho no meio do ciclo da spec 099.
-    enabled: true
+    enabled: false
 
     # `false` = cada push revisa o diff INTEIRO da PR, não só os commits desde a
     # última passada. É o que o `@coderabbitai full review` faz manualmente; aqui
-    # vira o padrão. Custa mais que o incremental, e é o ponto: numa PR longa, um
+    # vira o padrão (desde 2026-12-10 só vale para revisão por push, desligada acima;
+    # o comando manual segue o próprio escopo). Custa mais que o incremental, e é o ponto: numa PR longa, um
     # achado do commit 3 que só apareceu por causa do commit 9 nunca seria visto
     # pela review incremental, que olha apenas o delta.
     auto_incremental_review: false
