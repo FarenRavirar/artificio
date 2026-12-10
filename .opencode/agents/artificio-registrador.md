@@ -3,7 +3,7 @@ description: Subagente para registrar fase, tasks, evidências e pendências na 
 mode: subagent
 hidden: true
 temperature: 0.1
-model: deepseek/deepseek-v4-flash
+model: google/gemini-3.6-flash
 options:
   reasoningEffort: low
 permission:
@@ -57,9 +57,6 @@ permission:
     "rtk git reset*": deny
     "rm *": deny
   task: deny
-  "codebase-memory*": allow
-  "codebase_memory*": allow
-  "mcp__codebase_memory__*": allow
 ---
 
 # Papel

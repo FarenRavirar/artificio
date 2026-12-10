@@ -6,7 +6,9 @@ import { ingestForumMessages, ingestMessages } from '../../discord/index.js';
 import { loadCommunicationPlatformsForParser, loadScenariosForParser, loadSystemsForParser, loadVttPlatformsForParser } from '../../discord/shared.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import type { DiscordImportMessage } from '../../db/types.js';
-import { ensureSystemSuggestionForDraft, normalizeSourceChannelType, sendDiscordFetchError, parseDiscordMessage, reconcileTerminalDraft } from './utils.js';
+import { ensureSystemSuggestionForDraft, normalizeSourceChannelType, sendDiscordFetchError, parseDiscordMessage, reconcileTerminalDraft, setImportMessageStatus } from './utils.js';
+import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
+import { parseActionFromNormalizedStatus, recordDraftParseCase } from '../../discord/parseLearning.js';
 
 const router = Router();
 
@@ -39,10 +41,7 @@ async function createOrUpdateDraftFromMessage(
   // também resolve REV-047 (mover update de mensagem para dentro dos branches)
   const parsedResult = await parseDiscordMessage(message, systems, undefined, catalogs);
   if (!parsedResult) {
-    await db.updateTable('discord_import_messages')
-      .set({ status: 'ignored', parse_error: null, updated_at: new Date() })
-      .where('id', '=', message.id)
-      .execute();
+    await setImportMessageStatus(message, { status: 'ignored', parse_error: null });
     return 'ignored';
   }
   const { parsed, normalized } = parsedResult;
@@ -54,11 +53,13 @@ async function createOrUpdateDraftFromMessage(
     .executeTakeFirst();
 
   // REV-077: se draft já é terminal, reconcilia mensagem e interrompe
-  if (await reconcileTerminalDraft(existingDraft, message.id)) {
+  if (await reconcileTerminalDraft(existingDraft, message)) {
     return 'draft';
   }
 
+  let draftId: string;
   if (existingDraft) {
+    draftId = existingDraft.id;
     await db
       .updateTable('discord_import_table_drafts')
       .set({
@@ -72,7 +73,7 @@ async function createOrUpdateDraftFromMessage(
       .where('id', '=', existingDraft.id)
       .execute();
   } else {
-    await db
+    const inserted = await db
       .insertInto('discord_import_table_drafts')
       .values({
         discord_message_id: message.id,
@@ -83,13 +84,20 @@ async function createOrUpdateDraftFromMessage(
         status: normalized.status,
         review_notes: null,
       })
-      .execute();
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    draftId = inserted.id;
   }
   // REV-077: terminal já tratado acima; aqui só drafts não-terminais ou novos
-  await db.updateTable('discord_import_messages')
-    .set({ status: 'parsed', parse_error: null, updated_at: new Date() })
-    .where('id', '=', message.id)
-    .execute();
+  await setImportMessageStatus(message, { status: 'parsed', parse_error: null });
+  // Sem este caso o rascunho fica fora do scan de duplicatas (ele parte de discord_parse_cases).
+  await recordDraftParseCase({
+    message,
+    draftId,
+    deterministicResult: parsed,
+    finalResult: normalized.draft,
+    finalAction: parseActionFromNormalizedStatus(normalized.status),
+  });
 
   await ensureSystemSuggestionForDraft(
     normalized.draft,
@@ -130,6 +138,7 @@ async function parsePendingMessagesForSource(
   let ignored = 0;
   let failed = 0;
 
+  // Sequencial: cada mensagem faz parse e check-then-insert de draft; em paralelo, as escritas concorrem no mesas-db.
   for (const message of messages) {
     try {
       const result = await createOrUpdateDraftFromMessage(message, systems, adminId, {
@@ -140,14 +149,10 @@ async function parsePendingMessagesForSource(
       if (result === 'draft') succeeded++;
       else ignored++;
     } catch (error: unknown) {
-      await db.updateTable('discord_import_messages')
-        .set({
-          status: 'error',
-          parse_error: error instanceof Error ? error.message : 'Erro no parse automatico',
-          updated_at: new Date(),
-        })
-        .where('id', '=', message.id)
-        .execute();
+      await setImportMessageStatus(message, {
+        status: 'error',
+        parse_error: error instanceof Error ? error.message : 'Erro no parse automatico',
+      });
       failed++;
     }
   }
@@ -191,6 +196,7 @@ router.post('/fetch', requireAdmin, async (req: Request, res: Response) => {
       .execute();
 
     const parse = await parsePendingMessagesForSource(source_id, since, until, req.user?.userId);
+    await triggerTableDuplicateScan('fetch');
     return res.json({ data: { ...result, parse } });
   } catch (error: unknown) {
     return sendDiscordFetchError(res, error);
@@ -231,6 +237,7 @@ router.post('/sources/:sourceId/reingest-force', requireAdmin, async (req: Reque
       .execute();
 
     const parse = await parsePendingMessagesForSource(source.id, since, until, req.user?.userId);
+    await triggerTableDuplicateScan('reingest-force');
     return res.json({ data: { deleted: Number(deleted.numDeletedRows ?? 0), ...result, parse } });
   } catch (error: unknown) {
     return sendDiscordFetchError(res, error);

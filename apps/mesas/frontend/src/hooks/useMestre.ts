@@ -5,6 +5,13 @@ import type { TableCard } from '../types/tables';
 import { authGet } from '../services/apiClient';
 import { toFiniteNumber } from '@artificio/ui';
 
+/** Vagas abertas = `slots_open` (controlado pelo mestre); sem ele, `slots_total` (spec 106 T8.2). */
+export function sumOpenSlots(
+  tables: Array<Pick<TableCard, 'slots_total'> & { slots_open?: number | null }>,
+): number {
+  return tables.reduce((acc, t) => acc + (t.slots_open ?? t.slots_total), 0);
+}
+
 export interface ViewerContext {
   is_owner: boolean;
   is_admin: boolean;
@@ -86,7 +93,7 @@ export interface MestrePublicData {
     label?: string;
     discord_server_url?: string;
   }>;
-  tables: Array<Omit<TableCard, 'gm_slug' | 'gm_avatar_url' | 'gm_display_name'>>;
+  tables: Array<Omit<TableCard, 'gm_slug' | 'gm_avatar_url' | 'gm_display_name'> & { master_display_name?: string | null }>;
 }
 
 /**
@@ -237,7 +244,13 @@ export function useMestre(slug?: string, seeded?: MestrePublicData | null) {
 
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-        const json = (await res.json()) as GmProfilePayload;
+        const json = (await res.json()) as GmProfilePayload & { redirect_to?: string };
+        // Slug antigo (spec 106 R3): o `loader` ja trata no SSR; aqui cobre a
+        // navegacao no cliente, que chega ao hook sem passar por ele.
+        if (typeof json.redirect_to === 'string' && /^[a-z0-9-]+$/.test(json.redirect_to)) {
+          window.location.replace(`/mestre/${json.redirect_to}`);
+          return;
+        }
         setProfile(normalizeMestreProfile(json.data));
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -276,12 +289,13 @@ export function useMestre(slug?: string, seeded?: MestrePublicData | null) {
       ...table,
       gm_slug: profile.slug,
       gm_avatar_url: profile.avatar_url,
-      gm_display_name: profile.display_name,
+      // R4 (spec 106): a sobrescrita da mesa vence o perfil, como nas demais superfícies.
+      gm_display_name: table.master_display_name?.trim() || profile.display_name,
     }));
   }, [profile]);
 
   const totalOpenSlots = useMemo(() => {
-    return mappedTables.reduce((acc, t) => acc + (t.slots_total - t.slots_filled), 0);
+    return sumOpenSlots(mappedTables);
   }, [mappedTables]);
 
   // `canSeeInsights` saiu daqui na spec 100 (T3.3): ele existia só para o

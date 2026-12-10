@@ -10,6 +10,14 @@ const okJson = (data: unknown) => ({
   json: async () => ({ data }),
 }) as Response;
 
+const jsonWithStatus = (data: unknown, status: number) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  text: async () => JSON.stringify({ data }),
+  headers: new Headers(),
+  json: async () => ({ data }),
+}) as Response;
+
 const okVoid = () => ({
   ok: true,
   status: 204,
@@ -91,6 +99,25 @@ describe('discordSyncApi', () => {
       fetchMock.mockResolvedValue(okJson([]));
       await discordSyncApi.discoverChannels('guild-1');
       expect(fetchMock.mock.calls[0][0]).toContain('/discovery/guilds/guild-1/channels');
+    });
+  });
+
+  describe('listDraftDuplicateCounts', () => {
+    it('faz GET /drafts/duplicate-counts e retorna contagens', async () => {
+      fetchMock.mockResolvedValue(okJson([{ draft_id: 'd1', count: 2 }]));
+      const result = await discordSyncApi.listDraftDuplicateCounts();
+      expect(fetchMock.mock.calls[0][0]).toContain('/drafts/duplicate-counts');
+      expect(result).toEqual([{ draft_id: 'd1', count: 2 }]);
+    });
+
+    it.each([
+      ['data null', null],
+      ['objeto no lugar de lista', { draft_id: 'd1', count: 2 }],
+      ['item nulo', [null]],
+      ['count ausente', [{ draft_id: 'd1' }]],
+    ])('lanca erro quando resposta e invalida (%s)', async (_label, data) => {
+      fetchMock.mockResolvedValue(okJson(data));
+      await expect(discordSyncApi.listDraftDuplicateCounts()).rejects.toThrow('formato inesperado');
     });
   });
 
@@ -278,6 +305,58 @@ describe('discordSyncApi', () => {
       const form = opts?.body as FormData;
       expect(form.get('file')).toBe(file);
       expect(form.get('autoParse')).toBe('true');
+    });
+
+    it('aceita 202 com run (análise em segundo plano) como sucesso', async () => {
+      fetchMock.mockResolvedValue(jsonWithStatus({
+        total: 5, inserted: 5, updated: 0, ignored: 0, failed: 0, auto_parse: null,
+        run: { id: 'run-1', status: 'running' },
+      }, 202));
+      const result = await discordSyncApi.importJson({ json: '{}' });
+      expect(result.inserted).toBe(5);
+      expect(result.run).toEqual({ id: 'run-1', status: 'running' });
+    });
+
+    it('aceita 200 sem run (sem nada a analisar)', async () => {
+      fetchMock.mockResolvedValue(jsonWithStatus({
+        total: 5, inserted: 0, updated: 0, ignored: 0, failed: 0, auto_parse: null, run: null,
+      }, 200));
+      const result = await discordSyncApi.importJson({ json: '{}' });
+      expect(result.run).toBeNull();
+    });
+
+    it('importFile aceita 202 com run', async () => {
+      fetchMock.mockResolvedValue(jsonWithStatus({
+        total: 2, inserted: 2, updated: 0, ignored: 0, failed: 0, auto_parse: null,
+        run: { id: 'run-2', status: 'running' },
+      }, 202));
+      const file = new File(['{}'], 'teste.json', { type: 'application/json' });
+      const result = await discordSyncApi.importFile(file);
+      expect(result.run?.id).toBe('run-2');
+    });
+  });
+
+  describe('getImportRun', () => {
+    const runPayload = {
+      id: 'run-1', status: 'running', parse_total: 10, parse_done: 4,
+      discarded: 1, ignored: 0, errors: 0, parsed: 3, error_message: null,
+    };
+
+    it('faz GET /import-json/runs/:id e retorna progresso parseado', async () => {
+      fetchMock.mockResolvedValue(okJson(runPayload));
+      const result = await discordSyncApi.getImportRun('run-1');
+      expect(fetchMock.mock.calls[0][0]).toContain('/import-json/runs/run-1');
+      expect(result).toMatchObject({ status: 'running', parse_done: 4, parse_total: 10 });
+    });
+
+    it('lanca erro quando status e desconhecido', async () => {
+      fetchMock.mockResolvedValue(okJson({ ...runPayload, status: 'pending' }));
+      await expect(discordSyncApi.getImportRun('run-1')).rejects.toThrow('formato inesperado');
+    });
+
+    it('lanca erro quando contador vem ausente', async () => {
+      fetchMock.mockResolvedValue(okJson({ ...runPayload, parse_done: undefined }));
+      await expect(discordSyncApi.getImportRun('run-1')).rejects.toThrow('formato inesperado');
     });
   });
 

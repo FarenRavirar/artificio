@@ -26,7 +26,10 @@ vi.mock('../middleware/auth', () => ({
   },
 }));
 vi.mock('../services/activityLogger', () => ({ logActivity: vi.fn() }));
-vi.mock('../services/tableDuplicateDetection', () => ({ scanTableDuplicateCandidates: vi.fn() }));
+vi.mock('../services/tableDuplicateDetection', () => ({
+  scanTableDuplicateCandidates: vi.fn(),
+  DRAFT_QUEUE_STATUSES: ['draft', 'ready', 'needs_review'],
+}));
 
 import adminTablesRoutes, { parseAdminTableUpdate } from './adminTables.js';
 import { db } from '../db/index.js';
@@ -161,7 +164,8 @@ describe('table duplicate candidates', () => {
     });
     (db.selectFrom as Mock).mockReturnValue(existingChain);
 
-    const insertChain = { execute: vi.fn().mockResolvedValue(undefined) };
+    const feedbackReturning = { executeTakeFirst: vi.fn().mockResolvedValue({ id: 'fb-1' }) };
+    const insertChain = { returning: vi.fn().mockReturnValue(feedbackReturning) };
     const trxChain = mockChain({
       executeTakeFirst: vi.fn().mockResolvedValue({ id: 'dup-1', status: 'confirmed_duplicate', score: '0.8800' }),
     });
@@ -174,7 +178,8 @@ describe('table duplicate candidates', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data.status).toBe('confirmed_duplicate');
-    expect(insertChain.execute).toHaveBeenCalledOnce();
+    expect(insertChain.returning).toHaveBeenCalledWith('id');
+    expect(feedbackReturning.executeTakeFirst).toHaveBeenCalledOnce();
   });
 
   it('returns 409 when candidate was already resolved concorrentemente', async () => {

@@ -32,7 +32,7 @@ Detalhe nas seções próprias. Isto é o piso:
 - **Estado do código não se escreve em doc** (commitado, local, mergeado, `dev`, produção, SHA, branch, PR) — `git`/`gh` medem. Fica o que comando não mede: decisão, bloqueio, aceite que falta.
 - Validação repo-wide só no fim, e um comando por vez — `test`/`lint`/`build` em paralelo trava a máquina dele.
 - Pesquisar em `spec.md`/`plan.md`/`tasks.md` antes de perguntar, abrindo a seção inteira.
-- `rtk` no lugar do comando cru, sempre.
+- `rtk` no lugar do comando cru, sempre. Filtro cortou o que faltava: `rtk recall <hash>` (`--grep`, `--from`, `--full`); sem filtro: `rtk bypass <cmd>` (antigo `rtk proxy`).
 
 ### T1 — consultar quando a tarefa exigir
 
@@ -52,7 +52,7 @@ Falha de processo descoberta: reportar e perguntar onde registrar. Nunca abrir o
 
 - `rtk rg "termo" apps packages -n` · `ast-grep -p "PADRAO" --lang ts` (estrutural)
 - `pnpm run lint|test|build` — default é o pacote afetado; CI cobre o repo.
-- `pnpm verify:api` — obrigatório ao mudar `apps/`, `packages/`, `scripts/api/`, `docs/api/openapi/`.
+- `pnpm verify:api` — opcional: regenera bundle e OpenAPI sob demanda; não é gate.
 - Rota de API: fonte é `docs/api/generated/artificio-api.bundle.json` + `api-index.generated.md`, nunca memória de chat. Detalhe: `docs/api/README.md`.
 - Não abrir arquivo grande sem justificar; procurar símbolo/rota/import antes de editar.
 
@@ -191,7 +191,7 @@ Fluxo: `<tipo>/<escopo>` → `dev`/beta → `main`/produção. Tipos: `feat/`, `
 - PR nova: ready for review (não draft), base `dev`. Se já existe em outra base, não retargetar sem pedido.
 - **Depois de abrir/atualizar a PR, o agente para.** Push + `gh pr create` são a mesma ação. Não acompanhar checks, não rodar `gh pr view`/`gh run watch`, sem polling — salvo pedido explícito.
 - Correção de commit é commit novo em cima, com push fast-forward — e **exige autorização nova**, como qualquer commit. Achado de bot ou de revisor não autoriza nada: ele diz o que corrigir, nunca que se pode commitar. O agente chega com a correção pronta na árvore, relata o veredicto medido de cada achado, e para. Vale igual quando o fix é óbvio, quando o achado é procedente e quando a PR é a mesma que ele acabou de autorizar.
-- Commit tocando `apps/`, `packages/`, `scripts/api/` ou `docs/api/openapi/`: rodar `pnpm verify:api` antes do `git add`.
+- Commit tocando `apps/`, `packages/`, `scripts/api/` ou `docs/api/openapi/`: `pnpm verify:api` — opcional: regenera bundle e OpenAPI sob demanda; não é gate.
 - Conteúdo do commit: todo o diff, salvo exclusão explícita dele. Separar por conta própria é inferência de escopo proibida.
 - Nunca `git checkout` entre `dev`/`main` durante deploy — usar `git fetch`/`rev-parse`/`log`.
 
@@ -233,14 +233,14 @@ Contrato completo: `docs/agents/deploy-flow.md` §6.
 - SQL write direto em produção exige aprovação + dry-run + plano de rollback. Operação destrutiva (`DROP`, `TRUNCATE`, `DELETE` massivo, `ALTER`) exige também dump prévio.
 - Acesso ao DB da VM é read-only por padrão. Escrita exige aprovação.
 - Cada app tem schema isolado; SSO/usuários é o único cross-cutting.
-- Credencial hardcoded e segredo versionado são barrados pelo TruffleHog (`secret-scan.yml`). Tunnel `cloudflared` paralelo: procedimento em `deploy-flow.md` §Segredos.
-- Migration e Dockerfile são as duas maiores famílias de incidente (13 dos 22 de `errors.md`). Procedimento em `deploy-flow.md` §3 e §1, leitura obrigatória antes de tocar.
+- Credencial hardcoded e segredo versionado são barrados pelo TruffleHog (`secret-scan.yml`). Tunnel/`cloudflared` (token diferente, tag fixa, token só por `--env-file`): `deploy-flow.md` §4.
+- Migration e Dockerfile são as duas maiores famílias de incidente (13 dos 23 de `errors.md`). Procedimento em `deploy-flow.md` §3 e §1, leitura obrigatória antes de tocar.
 
 ---
 
 ## Produto e SEO
 
-- Inegociável: gratuito, sem anúncios, sem coleta desnecessária de dados.
+- Inegociável: gratuito, sem anúncios, sem venda nem repasse de dados a terceiros. O veto é a dado coletado para vender, repassar ou vigiar pessoa. Coleta técnica necessária para operar (erro, desempenho, segurança, auditoria) é permitida: mínima, guardada só no próprio Artifício e sem identificar além do necessário. Decisão do mantenedor, 2026-10-27.
 - Google OAuth é o único login. Cookie `Domain=.artificiorpg.com`. E-mail/senha só com autorização explícita (exceção: migração legada do glossário, D061).
 - SEO é inegociável no `site`: slugs e 301 preservados, sem regressão de meta/sitemap/canonical.
 - Mudança de interface respeita as 10 Heurísticas de Nielsen e ISO 9241-11 antes do merge. Skills: `nielsen-heuristics-audit`, `wcag-accessibility-audit`, `ui-fidelity-audit`, `ui-design-review`, `ux-audit-rethink`.
@@ -316,10 +316,14 @@ Mecânica completa na skill `ferramentas-mcp`. Ordem de uso:
 
 1. `artificio-api-governance` para qualquer pergunta de API.
 2. LSP para diagnóstico e impacto semântico — `workspaceSymbol`/`goToDefinition` (onde está), `findReferences` (quem usa), `goToImplementation`, `hover` (tipo). Checar diagnostics depois de editar.
-3. `codebase-memory-mcp` para mapa estrutural e dependências.
-4. `ast-grep`, `rtk rg`, `rtk read`, `git`, validação CLI.
+3. `rtk ast-grep`, `rtk rg`, `rtk read`, `git`, validação CLI.
 
 `rtk rg` para texto literal (comentário, string, config, YAML/Dockerfile) ou onde o LSP não cobre.
+
+Documentação e segurança:
+- **Context7 (MCP `context7`):** consultar antes de usar API de biblioteca ou framework; versão da doc deve casar com o `package.json`/lockfile. Substitui memória do modelo.
+- **21st.dev Magic (MCP `magic`, chave `API_KEY_21ST` no ambiente do usuário):** só para UI; saída é rascunho e passa por revisão e teste.
+- **Skills `agent-skills` (plugin):** apoio de processo; em choque com este arquivo, este vence.
 
 **Trava (pétrea):** acionar outro agente de IA exige aprovação nominal por ação, priorizando read-only. Ter o MCP disponível não é autorização. Vale igual para escrita via MCP da Cloudflare, que alcança DNS e tunnel de produção — leitura livre, escrita segue §Autorização. Delegação autorizada usa `mcp__opencode__*`; `mcp__opencode-deepseek__deepseek` só se o oficial não responder.
 

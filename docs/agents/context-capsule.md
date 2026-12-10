@@ -23,7 +23,7 @@ Ver `.specify/memory/project-state.md`. Hoje: **Fase 3 — projetos + conteúdo.
 ## Reload (Tier 0 — estes 4)
 `project-state.md` + este capsule + `decisions.md` + `backlog-audit-map.md`. Resto sob demanda. **Caveman ultra é obrigatório na comunicação com o mantenedor** (salvo trecho de segurança/ordem destrutiva que exija clareza). Disciplina: `docs/agents/token-economy.md`. **Mapa macro até conclusão: `docs/agents/roadmap.md` (T1).**
 
-**Ferramentas obrigatórias quando disponíveis:** todo agente deve usar o conjunto local antes de cair no fallback cru: `rtk` para shell/leitura/busca, `artificio-api-governance` para qualquer API, LSP para diagnóstico automático de arquivos tocados e `codebase-memory-mcp` para grafo/impacto. Se uma ferramenta não aparecer no cliente atual (Codex/Claude/OpenCode), registrar limitação na sessão e usar fallback (`rtk rg`, `ast-grep`, leitura direta, `pnpm verify:api` quando aplicável). Detalhe canônico: `AGENTS.md` §Ferramentas MCP / Agentes.
+**Ferramentas obrigatórias quando disponíveis:** todo agente deve usar o conjunto local antes de cair no fallback cru: `rtk` para shell/leitura/busca, `artificio-api-governance` para qualquer API, LSP para diagnóstico automático de arquivos tocados. Se uma ferramenta não aparecer no cliente atual (Codex/Claude/OpenCode), registrar limitação na sessão e usar fallback (`rtk rg`, `ast-grep`, leitura direta, `pnpm verify:api`, opcional). Detalhe canônico: `AGENTS.md` §Ferramentas MCP / Agentes.
 
 Escalada T1 obrigatoria: se tocar/questionar governanca, infra, deploy, CI/CD, VM, DNS/tunnel, banco, auth, SEO/Lighthouse/qualidade transversal, pacotes compartilhados, specs/backlog/sessoes ou conclusao de tarefa, ler as secoes/docs T1 pertinentes antes de agir/encerrar. Se nao leu o T1 pertinente, nao pode dizer "resolvido".
 
@@ -41,7 +41,7 @@ Escalada T1 obrigatoria: se tocar/questionar governanca, infra, deploy, CI/CD, V
 8. **Doc-only não libera git automático.** `commit`, `push` e promoção exigem pedido explícito por ação, mesmo doc-only.
    **Trava pétrea (D072 + D073):** `dev` tem **branch protection** (default desde 2026-06-17) — **TUDO entra em `dev` via branch + Pull Request** (`git switch -c <tipo>/<escopo>` → push branch → `gh pr create --base dev`), incl. doc-only; push direto a `dev` é **bloqueado** e o PR exige o check `lint + build + test` verde (0 approvals). Não há mais ff/push direto para `dev`. A promoção `dev→main` (código ou docs) é por fast-forward (`promote-prod-fast-forward.yml`); `main` é protegida contra force-push/delete mas aceita o ff do promote. **Motivo:** revisões da Amazon leem PRs. Furo histórico: commits `485b363`..`d077185` direto em `dev` (2026-06-15/16) — não repetir.
 9. **Feito exige prova real.** Dry-run/plano/doc nao fecha task que promete comando executavel. Se a validacao real falha, reabrir task/backlog, corrigir ou registrar bloqueio concreto.
-**API governance:** mudancas em `apps/**`, `packages/**`, `scripts/api/**`, `docs/api/openapi/**` ou allowlist devem passar por `pnpm verify:api` quando possivel; `api-governance` na PR e a trava obrigatoria. Descoberta primaria de rota = `artificio-api-governance`/`docs/api/generated/artificio-api.bundle.json`, nunca memoria de chat.
+**API governance:** mudancas em `apps/**`, `packages/**`, `scripts/api/**`, `docs/api/openapi/**` ou allowlist podem rodar `pnpm verify:api` — opcional: regenera bundle e OpenAPI sob demanda; não é gate; `api-governance` na PR e a trava obrigatoria. Descoberta primaria de rota = `artificio-api-governance`/`docs/api/generated/artificio-api.bundle.json`, nunca memoria de chat.
 10. **Erros proibidos ja cometidos:** nao fechar sem comando real; nao chamar local/parcial de concluido; nao atualizar so `project-state` quando a regra e governanca; nao pular T1 em infra/qualidade/governanca; nao deixar processo auxiliar rodando.
 11. Comunicação em PT. Segredos nunca versionados.
 
@@ -69,6 +69,5 @@ Agente primário único (`artificio-orquestrador`) coordena subagentes especiali
 **Ferramentas locais essenciais (usar quando disponíveis):**
 - `rtk` — prefixo obrigatório para shell, busca, leitura, git, testes e builds; reduz tokens.
 - LSP — diagnóstico automático; pega erros semânticos que busca textual não vê.
-- `codebase-memory-mcp` — grafo de conhecimento para busca estrutural, chamadas e impacto.
 - `artificio-api-governance` — MCP/API bundle (`search_api`, `get_api_bundle_summary`) para descoberta primária de rotas.
 - `opencode-agent-browser` — automação de browser headful via `agent-browser` CLI (navegação, screenshots, scraping, formulários, dev tools). Documentado em `AGENTS.md` §Browser Automation.

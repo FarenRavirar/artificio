@@ -1,12 +1,14 @@
 import { Router, Request, Response } from 'express';
 import { sql } from 'kysely';
 import { db } from '../db/index.js';
+import { resolveGmSlugRedirect } from '../services/gmSlug.js';
 import { authMiddleware, optionalAuth } from '../middleware/auth.js';
 import { publicRateLimiter, authRateLimiter } from '../middleware/rateLimit.js';
-import { isValidEmail } from '../utils/validation.js';
+import { isValidSlugParam, readBodyField } from '../utils/validation.js';
 import { generateEmbedUrl, LinkType } from '../services/linkService.js';
 import { sanitizePublicImageUrl } from '../utils/publicImageUrl.js';
 import { serializeContact, serializeContactMethods } from '../utils/contactSerializer.js';
+import { isGmContactChannel, summarizeProfileContacts } from '../utils/profileContacts.js';
 import {
   sanitizeNullableUserMarkdown,
   sanitizeTableMarkdownFields,
@@ -19,6 +21,7 @@ import { logDatabaseError } from '../middleware/requestLogger.js';
 import { GM_REVIEW_TAGS } from '../db/types.js';
 import type { GmReviewTag } from '../db/types.js';
 import { importedTableIsCurrentSql } from '../utils/tableVisibility.js';
+import { gmProfileDisplayNameSql } from '../utils/gmDisplayName.js';
 
 const router = Router();
 
@@ -141,7 +144,7 @@ router.get('/perfis/:slug', publicRateLimiter, optionalAuth, async (req: Request
         // podia devolver NULL enquanto o tipo promete `string`. Nenhum dos 22
         // perfis sem `profiles` está nesse estado hoje (medido), mas o schema
         // permite — o slug é público e sempre presente (UNIQUE NOT NULL).
-        sql<string>`COALESCE(gm.nickname, p.display_name, gm.slug)`.as('display_name'),
+        gmProfileDisplayNameSql().as('display_name'),
         'gm.bio_long',
         'gm.tagline',
         sql<string>`COALESCE(gm.avatar_url, p.avatar_url)`.as('avatar_url'),
@@ -203,6 +206,11 @@ router.get('/perfis/:slug', publicRateLimiter, optionalAuth, async (req: Request
       .executeTakeFirst();
 
     if (!gm) {
+      // Spec 106 R3: slug antigo responde 200 `{ data: null, redirect_to }` e nao 301.
+      // O `fetch` do SSR segue 301 sozinho e o `loader` perderia a informacao; ele
+      // converte isto em `redirect(..., 301)` para o navegador e para o Googlebot.
+      const redirectTo = await resolveGmSlugRedirect(slug);
+      if (redirectTo) return res.json({ data: null, redirect_to: redirectTo });
       return res.status(404).json({ error: 'Mestre não encontrado.' });
     }
 
@@ -245,7 +253,8 @@ router.get('/perfis/:slug', publicRateLimiter, optionalAuth, async (req: Request
         't.price_type',
         't.price_value',
         't.slots_total',
-        't.slots_filled',
+        't.slots_open',
+        't.master_display_name', // R4 (spec 106): sobrescrita do nome por mesa
         't.language',
         't.experience_level',
         't.publisher_role',
@@ -485,7 +494,7 @@ router.post('/perfis/:slug/view', async (req: Request, res: Response) => {
   const { slug } = req.params;
   const sessionId = req.header('x-session-id')?.trim();
 
-  if (!slug || slug.length > 200 || !/^[a-z0-9-]+$/i.test(slug)) {
+  if (!isValidSlugParam(slug)) {
     return res.status(400).json({ error: 'Slug inválido.' });
   }
 
@@ -589,10 +598,21 @@ router.get('/perfis/:slug/insights', authRateLimiter, authMiddleware, async (req
 
     const recommendations = buildRecommendations(metrics as MetricRow[]);
 
+    // Contato pelo PERFIL (não pela mesa), por canal, desde a migration_167
+    // (spec 105 M3). Separado de `metrics`, que é por mesa.
+    const profileContactRows: unknown = await db
+      .selectFrom('gm_profile_contact_events')
+      .select(['channel', sql<number>`COUNT(*)::int`.as('count')])
+      .where('gm_profile_id', '=', gm.id)
+      .groupBy('channel')
+      .execute();
+    const profileContacts = summarizeProfileContacts(profileContactRows);
+
     return res.json({
       data: {
         metrics,
         recommendations,
+        profile_contacts: profileContacts,
       },
     });
   } catch (error) {
@@ -601,91 +621,18 @@ router.get('/perfis/:slug/insights', authRateLimiter, authMiddleware, async (req
   }
 });
 
-// POST /api/v1/gm/perfis/:slug/contact - Formulário de contato
-router.post('/perfis/:slug/contact', publicRateLimiter, async (req: Request, res: Response) => {
-  try {
-    const { slug } = req.params;
-    const { name, email, message } = req.body;
-
-    // Validações
-    if (!name || !email || !message) {
-      return res.status(400).json({ error: 'Nome, email e mensagem são obrigatórios.' });
-    }
-
-    if (name.length > 100) {
-      return res.status(400).json({ error: 'Nome muito longo (máximo 100 caracteres).' });
-    }
-
-    if (message.length > 1000) {
-      return res.status(400).json({ error: 'Mensagem muito longa (máximo 1000 caracteres).' });
-    }
-
-    // Validar formato de email
-    if (!isValidEmail(email)) {
-      return res.status(400).json({ error: 'Email inválido.' });
-    }
-
-    // Buscar email do mestre
-    // display_name vive em profiles, não em gm_profiles (mesmo padrão de GET /gm/perfis/:slug:
-    // COALESCE(gm.nickname, p.display_name)). Achado ao remover @ts-ignore legado: a
-    // seleção anterior de 'gp.display_name' não existia na tabela e só compilava
-    // suprimida — corrigido aqui para a fonte real do nome de exibição.
-    const profile = await db
-      .selectFrom('gm_profiles as gp')
-      .innerJoin('users as u', 'gp.user_id', 'u.id')
-      // `profiles` é opcional (ver GET /gm/perfis/:slug): com `innerJoin`, o
-      // formulário de contato dava 404 para mestre que nunca salvou o perfil
-      // geral — 22 dos 48 em produção (medido 2026-08-27). O e-mail vem de
-      // `users`, que continua obrigatório.
-      .leftJoin('profiles as p', 'p.user_id', 'u.id')
-      .select((eb) => [
-        eb.ref('u.email').as('email'),
-        sql<string>`COALESCE(gp.nickname, p.display_name, gp.slug)`.as('display_name'),
-      ])
-      .where('gp.slug', '=', slug)
-      .executeTakeFirst();
-
-    if (!profile || !profile.email) {
-      return res.status(404).json({ error: 'Mestre não encontrado.' });
-    }
-
-    // TODO: Implementar envio de email
-    // Por enquanto, apenas registrar no console.
-    // O log NÃO carrega PII (e-mail do mestre, e-mail/nome do remetente ou o
-    // corpo da mensagem): é log de aplicação sem política de retenção definida
-    // e o contato é dado pessoal de terceiro (achado de review PR #227).
-    // Só o slug do mestre, que já é identificador público da rota, e o tamanho
-    // da mensagem, útil para diagnosticar o envio quando o e-mail for implementado.
-    const safeMessage = sanitizeNullableUserMarkdown(message);
-    console.log('[CONTACT FORM]', {
-      gmSlug: slug,
-      messageLength: safeMessage?.length ?? 0,
-    });
-
-    // Retornar sucesso
-    return res.json({
-      success: true,
-      message: 'Mensagem enviada com sucesso! O mestre receberá seu contato em breve.',
-    });
-  } catch (error) {
-    console.error('[POST /gm/perfis/:slug/contact]', error);
-    return res.status(500).json({ error: 'Erro ao enviar mensagem.' });
-  }
-});
-
 // POST /api/v1/gm/perfis/:slug/contact-click — Registrar clique em método de contato
 router.post('/perfis/:slug/contact-click', publicRateLimiter, async (req: Request, res: Response) => {
   const { slug } = req.params;
-  const { channel } = req.body as { channel?: string };
+  // O `as { channel?: string }` anterior afirmava o formato sobre qualquer payload.
+  const channel = readBodyField(req.body, 'channel');
 
   // Validar slug
-  if (!slug || slug.length > 200 || !/^[a-z0-9-]+$/i.test(slug)) {
+  if (!isValidSlugParam(slug)) {
     return res.status(400).json({ error: 'Slug inválido.' });
   }
 
-  // Validar channel
-  const validChannels = ['whatsapp', 'email', 'discord', 'form'];
-  if (!channel || !validChannels.includes(channel)) {
+  if (!isGmContactChannel(channel)) {
     return res.status(400).json({ error: 'Canal inválido.' });
   }
 
@@ -701,16 +648,12 @@ router.post('/perfis/:slug/contact-click', publicRateLimiter, async (req: Reques
       return res.status(404).json({ error: 'Mestre não encontrado.' });
     }
 
-    // Registrar clique (por enquanto apenas log, futuramente pode salvar em tabela)
-    console.log('[GM CONTACT CLICK]', {
-      gm_profile_id: profile.id,
-      slug,
-      channel,
-      timestamp: new Date().toISOString(),
-    });
-
-    // TODO: Salvar em tabela gm_contact_metrics para analytics
-    // await db.insertInto('gm_contact_clicks').values({ gm_profile_id: profile.id, channel }).execute();
+    // Spec 105 M3: antes só `console.log`. A linha guarda perfil, canal e
+    // instante — sem IP e sem fingerprint (migration_167).
+    await db
+      .insertInto('gm_profile_contact_events')
+      .values({ gm_profile_id: profile.id, channel })
+      .execute();
 
     res.json({ success: true });
   } catch (error) {

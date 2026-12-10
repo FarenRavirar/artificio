@@ -7,10 +7,10 @@
     "downloads": 108,
     "glossario": 50,
     "links": 22,
-    "mesas": 211,
+    "mesas": 208,
     "site": 58
   },
-  "total": 502,
+  "total": 499,
   "operations": [
     {
       "app": "accounts",
@@ -2956,6 +2956,18 @@
     {
       "app": "mesas",
       "method": "GET",
+      "path": "/api/v1/admin/client-errors",
+      "summary": "Consulta api v1 admin client-errors",
+      "owner": "mesas",
+      "scope": "admin",
+      "status": "active",
+      "auth": "admin",
+      "consumers": [],
+      "operationId": "getapi_v1_admin_client_errors"
+    },
+    {
+      "app": "mesas",
+      "method": "GET",
       "path": "/api/v1/admin/dev-feedback",
       "summary": "Consulta api v1 admin dev-feedback",
       "owner": "mesas",
@@ -3243,6 +3255,18 @@
     },
     {
       "app": "mesas",
+      "method": "GET",
+      "path": "/api/v1/admin/discord/drafts/duplicate-counts",
+      "summary": "Consulta api v1 admin discord drafts duplicate-counts",
+      "owner": "mesas",
+      "scope": "admin",
+      "status": "active",
+      "auth": "admin",
+      "consumers": [],
+      "operationId": "getapi_v1_admin_discord_drafts_duplicate_counts"
+    },
+    {
+      "app": "mesas",
       "method": "DELETE",
       "path": "/api/v1/admin/discord/drafts/rejected",
       "summary": "Apaga drafts descartados (status=rejected)",
@@ -3336,6 +3360,18 @@
       "auth": "admin",
       "consumers": [],
       "operationId": "postapi_v1_admin_discord_import_json_reparse"
+    },
+    {
+      "app": "mesas",
+      "method": "GET",
+      "path": "/api/v1/admin/discord/import-json/runs/{id}",
+      "summary": "Consulta api v1 admin discord import-json runs id",
+      "owner": "mesas",
+      "scope": "admin",
+      "status": "active",
+      "auth": "admin",
+      "consumers": [],
+      "operationId": "getapi_v1_admin_discord_import_json_runs_id"
     },
     {
       "app": "mesas",
@@ -4059,6 +4095,18 @@
     },
     {
       "app": "mesas",
+      "method": "POST",
+      "path": "/api/v1/client-errors",
+      "summary": "Cria ou executa api v1 client-errors",
+      "owner": "mesas",
+      "scope": "public",
+      "status": "active",
+      "auth": "user",
+      "consumers": [],
+      "operationId": "postapi_v1_client_errors"
+    },
+    {
+      "app": "mesas",
       "method": "GET",
       "path": "/api/v1/communication-platforms",
       "summary": "Consulta api v1 communication-platforms",
@@ -4492,18 +4540,6 @@
     {
       "app": "mesas",
       "method": "POST",
-      "path": "/api/v1/gm/perfis/{slug}/contact",
-      "summary": "Cria ou executa api v1 gm perfis slug contact",
-      "owner": "mesas",
-      "scope": "telemetry",
-      "status": "active",
-      "auth": "none",
-      "consumers": [],
-      "operationId": "postapi_v1_gm_perfis_slug_contact"
-    },
-    {
-      "app": "mesas",
-      "method": "POST",
       "path": "/api/v1/gm/perfis/{slug}/contact-click",
       "summary": "Cria ou executa api v1 gm perfis slug contact-click",
       "owner": "mesas",
@@ -4671,42 +4707,6 @@
     },
     {
       "app": "mesas",
-      "method": "POST",
-      "path": "/api/v1/gm/tables/{id}/click",
-      "summary": "Cria ou executa api v1 gm tables id click",
-      "owner": "mesas",
-      "scope": "telemetry",
-      "status": "active",
-      "auth": "none",
-      "consumers": [],
-      "operationId": "postapi_v1_gm_tables_id_click"
-    },
-    {
-      "app": "mesas",
-      "method": "POST",
-      "path": "/api/v1/gm/tables/{id}/contact",
-      "summary": "Cria ou executa api v1 gm tables id contact",
-      "owner": "mesas",
-      "scope": "telemetry",
-      "status": "active",
-      "auth": "none",
-      "consumers": [],
-      "operationId": "postapi_v1_gm_tables_id_contact"
-    },
-    {
-      "app": "mesas",
-      "method": "POST",
-      "path": "/api/v1/gm/tables/{id}/favorite",
-      "summary": "Cria ou executa api v1 gm tables id favorite",
-      "owner": "mesas",
-      "scope": "telemetry",
-      "status": "active",
-      "auth": "none",
-      "consumers": [],
-      "operationId": "postapi_v1_gm_tables_id_favorite"
-    },
-    {
-      "app": "mesas",
       "method": "PATCH",
       "path": "/api/v1/gm/tables/{id}/status",
       "summary": "Atualiza api v1 gm tables id status",
@@ -4716,18 +4716,6 @@
       "auth": "user",
       "consumers": [],
       "operationId": "patchapi_v1_gm_tables_id_status"
-    },
-    {
-      "app": "mesas",
-      "method": "POST",
-      "path": "/api/v1/gm/tables/{slug}/view",
-      "summary": "Cria ou executa api v1 gm tables slug view",
-      "owner": "mesas",
-      "scope": "telemetry",
-      "status": "active",
-      "auth": "none",
-      "consumers": [],
-      "operationId": "postapi_v1_gm_tables_slug_view"
     },
     {
       "app": "mesas",
@@ -4860,42 +4848,6 @@
       "auth": "user",
       "consumers": [],
       "operationId": "patchapi_v1_profile_me"
-    },
-    {
-      "app": "mesas",
-      "method": "DELETE",
-      "path": "/api/v1/profile/me/connect/discord",
-      "summary": "Remove api v1 profile me connect discord",
-      "owner": "mesas",
-      "scope": "self-service",
-      "status": "active",
-      "auth": "user",
-      "consumers": [],
-      "operationId": "deleteapi_v1_profile_me_connect_discord"
-    },
-    {
-      "app": "mesas",
-      "method": "POST",
-      "path": "/api/v1/profile/me/connect/discord",
-      "summary": "Cria ou executa api v1 profile me connect discord",
-      "owner": "mesas",
-      "scope": "self-service",
-      "status": "active",
-      "auth": "user",
-      "consumers": [],
-      "operationId": "postapi_v1_profile_me_connect_discord"
-    },
-    {
-      "app": "mesas",
-      "method": "GET",
-      "path": "/api/v1/profile/me/discord",
-      "summary": "Consulta api v1 profile me discord",
-      "owner": "mesas",
-      "scope": "self-service",
-      "status": "active",
-      "auth": "user",
-      "consumers": [],
-      "operationId": "getapi_v1_profile_me_discord"
     },
     {
       "app": "mesas",
@@ -5196,6 +5148,18 @@
       "auth": "none",
       "consumers": [],
       "operationId": "postapi_v1_tables_slug_click"
+    },
+    {
+      "app": "mesas",
+      "method": "POST",
+      "path": "/api/v1/tables/{slug}/contact",
+      "summary": "Cria ou executa api v1 tables slug contact",
+      "owner": "mesas",
+      "scope": "telemetry",
+      "status": "active",
+      "auth": "none",
+      "consumers": [],
+      "operationId": "postapi_v1_tables_slug_contact"
     },
     {
       "app": "mesas",

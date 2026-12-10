@@ -1,7 +1,10 @@
 import type { CropRect } from '@artificio/media/image-kinds';
+import type { Kysely, Transaction } from 'kysely';
 import { toJsonbParam } from '../db/jsonb.js';
 import { db } from '../db/index.js';
+import { auditIdentityChange } from './identityAudit.js';
 import type {
+  Database,
   PlayerProfile,
   PlayerProfileUpdate,
   GmProfile,
@@ -51,62 +54,113 @@ export interface FullProfile {
 }
 
 /**
- * Nickname de um `gm_profiles` recem-criado.
+ * Nome público de um `gm_profile` novo (spec 106 R1, D4). Substitui a ordem da
+ * spec 099 E1 (`patch → username → local do e-mail → slug`): o prefixo do e-mail
+ * ia parar no card, na URL e no sitemap, sem caminho de troca (caso `patorico027`,
+ * mestre `VOID`). Medido: `profiles.display_name` — o nome que a pessoa digitou no
+ * onboarding — nunca era lido. A garantia da 099 fica: nunca nulo, sempre 2-40.
  *
- * Relato do mantenedor (2026-09-01, mestre `dadoviciadopodcast`): o perfil
- * nascia com `nickname` NULL por estes dois inserts, que derivavam so o `slug`.
- * O `POST /api/v1/gm/profile` (`gmPanel.ts:250`) EXIGE nickname de 2-40
- * caracteres — dois caminhos de criacao da mesma tabela com contratos
- * diferentes. Medido em producao no dia do relato: 7 de 49 perfis sem
- * nickname, e o mestre travado sem publicar mesa nem salvar o proprio nome.
- *
- * A ordem espelha `deriveGmNickname` do front
- * (`useProfileQuery.ts:349`), que ja resolvia o mesmo problema no upsert do
- * cliente: patch → username → local do e-mail → slug (que nunca e vazio). O
- * corte em 40 e o piso de 2 vem do contrato do backend; manter as duas regras
- * iguais e o que impede o perfil criado por um caminho de ser invalido pelo
- * outro.
+ * Ordem: patch → `profiles.display_name` → `users.username` → `user-<8 hex do id>`.
+ * O e-mail não entra em degrau nenhum.
  */
 export function deriveGmNickname(
-  user: { username: string | null; email: string } | undefined,
-  slug: string,
+  names: { displayName?: string | null; username?: string | null },
+  userId: string,
   patch?: Record<string, unknown>,
 ): string {
   const doPatch = typeof patch?.nickname === 'string' ? patch.nickname.trim() : '';
-  if (doPatch.length >= 2) return doPatch.slice(0, 40);
+  // Code points, como o CHECK de nickname no banco.
+  if ([...doPatch].length >= 2) return [...doPatch].slice(0, 40).join('');
 
-  const bruto = (user?.username || user?.email?.split('@')[0] || '').trim();
-  const candidato = bruto.length >= 2 ? bruto : slug;
-  return candidato.slice(0, 40);
+  for (const candidato of [names.displayName, names.username]) {
+    const nome = candidato?.trim() ?? '';
+    // 'Usuário' é o display_name que `updateProfile` grava quando cria a linha sem
+    // nome (ex.: só a foto do Google): placeholder, não nome escolhido.
+    if ([...nome].length >= 2 && nome.toLowerCase() !== 'usuário') return [...nome].slice(0, 40).join('');
+  }
+  return `user-${userId.slice(0, 8)}`;
+}
+
+/** Teto do slug-base: sobra espaço para o sufixo `-N` dentro dos 40 do nickname. */
+const SLUG_BASE_MAX = 36;
+
+/** `Clézio RPG` → `clezio-rpg`. Vazio quando o nome não tem letra nem número. */
+export function slugifyGmName(value: string): string {
+  // split/filter/join em vez de `.replace(/^-+|-+$/g, '')`: essa alternância
+  // retrocede em tempo super-linear (Sonar, PR #341) e o nome vem do usuário.
+  const slug = value
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .join('-')
+    .slice(0, SLUG_BASE_MAX);
+  return slug.endsWith('-') ? slug.slice(0, -1) : slug; // join só deixa um '-' por vez
 }
 
 /**
- * Identidade de um `gm_profile` que ainda nao existe, para os dois caminhos que
- * o criam: o upsert do painel (`updateGmProfile`) e o vinculo do Discord.
+ * Identidade de um `gm_profile` que ainda nao existe, para as tres portas que o
+ * criam: `POST /gm/profile`, o upsert do painel (`updateGmProfile`) e o vinculo do
+ * Discord. O `slug` nasce do nome (`slugifyGmName(nickname)`), com sufixo numerico
+ * em colisao; o front nao deriva mais nada (spec 106 R2).
  *
- * Extraido por achado de duplicacao do Sonar (PR #302), mas o motivo nao e a
- * metrica: os dois blocos ja repetiam a busca do usuario, a derivacao do `slug`
- * e a elevacao de role, e E1 acabou de mostrar o custo disso — o `nickname`
- * precisou ser corrigido nos dois lugares, e a segunda rodada de review achou a
- * ordem errada em um deles. Duas copias da regra de identidade divergem; foi
- * assim que 7 perfis de producao nasceram fora do contrato.
+ * Extraido por achado de duplicacao do Sonar (PR #302): duas copias da regra de
+ * identidade divergem; foi assim que 7 perfis de producao nasceram fora do
+ * contrato. O `user-<8 hex>` e o unico valor que nunca e vazio.
  *
- * O `slug` mantem o fallback `user-<prefixo do id>` porque e o unico valor que
- * nunca e vazio — `deriveGmNickname` depende dele como ultimo degrau.
+ * `executor`: quem chama de DENTRO de uma transacao passa o `trx`. Consultar pelo
+ * `db` global ali pedia uma SEGUNDA conexao enquanto a da transacao ficava presa;
+ * com o pool de 10 (`db/index.ts`), 10 criacoes simultaneas travavam tudo (achado
+ * de review, PR #342).
  */
 export async function prepareNewGmProfileIdentity(
   userId: string,
   patch?: Record<string, unknown>,
+  executor: Kysely<Database> | Transaction<Database> = db,
 ): Promise<{ slug: string; nickname: string }> {
-  const user = await db
+  const user = await executor
     .selectFrom('users')
-    .select(['username', 'email'])
+    .select(['username'])
     .where('id', '=', userId)
     .executeTakeFirst();
+  const profile = await executor
+    .selectFrom('profiles')
+    .select(['display_name'])
+    .where('user_id', '=', userId)
+    .executeTakeFirst();
 
-  const slug = user?.username || user?.email.split('@')[0] || `user-${userId.slice(0, 8)}`;
+  const nickname = deriveGmNickname(
+    { displayName: profile?.display_name, username: user?.username },
+    userId,
+    patch,
+  );
+  const base = slugifyGmName(nickname) || `user-${userId.slice(0, 8)}`;
 
-  return { slug, nickname: deriveGmNickname(user, slug, patch) };
+  // Uma consulta traz `base` e `base-N`; o primeiro N livre sai em memória, sem
+  // `await` em laço. `-` e alfanuméricos não são curingas do LIKE.
+  // Slug antigo (`gm_slug_redirects`) tambem esta ocupado: um perfil novo nao pode
+  // herdar o 301 de outro mestre (spec 106 R3).
+  const [perfis, antigos] = await Promise.all([
+    executor
+      .selectFrom('gm_profiles')
+      .select('slug')
+      .where((eb) => eb.or([eb('slug', '=', base), eb('slug', 'like', `${base}-%`)]))
+      .execute(),
+    executor
+      .selectFrom('gm_slug_redirects')
+      .select('old_slug')
+      .where((eb) => eb.or([eb('old_slug', '=', base), eb('old_slug', 'like', `${base}-%`)]))
+      .execute(),
+  ]);
+  const ocupados = new Set([...perfis.map((row) => row.slug), ...antigos.map((row) => row.old_slug)]);
+  let n = 1;
+  let slug = base;
+  while (ocupados.has(slug)) {
+    n += 1;
+    slug = `${base}-${n}`;
+  }
+  return { slug, nickname };
 }
 
 /**
@@ -189,15 +243,31 @@ export async function getUserById(userId: string) {
 // UPDATE USER (dados gerais)
 // =============================================================================
 
-export async function updateUser(userId: string, data: UserUpdate) {
-  await db
-    .updateTable('users')
-    .set({
-      ...data,
-      updated_at: new Date(),
-    })
-    .where('id', '=', userId)
-    .execute();
+export async function updateUser(userId: string, data: UserUpdate, door = 'profileService.updateUser') {
+  // Valor anterior lido sob `FOR UPDATE`, gravacao e auditoria na MESMA transacao:
+  // duas edicoes simultaneas gravavam a mesma trilha "antes → depois" nas duas
+  // chamadas e a primeira mudanca sumia (achado de review, PR #342).
+  await db.transaction().execute(async (trx) => {
+    const antes =
+      data.username === undefined
+        ? undefined
+        : await trx.selectFrom('users').select('username').where('id', '=', userId).forUpdate().executeTakeFirst();
+    await trx
+      .updateTable('users')
+      .set({
+        ...data,
+        updated_at: new Date(),
+      })
+      .where('id', '=', userId)
+      .execute();
+
+    if (antes) {
+      await auditIdentityChange(
+        { actorId: userId, field: 'username', from: antes.username ?? null, to: data.username ?? null, door },
+        trx,
+      );
+    }
+  });
 
   return db
     .selectFrom('users')
@@ -238,7 +308,8 @@ export async function updateProfile(
     avatar_width?: number | null;
     avatar_height?: number | null;
     languages?: string[];
-  }
+  },
+  door = 'profileService.updateProfile',
 ) {
   const sanitizedBio = sanitizeOptionalUserMarkdown(data.bio);
   // `avatar_crop_data` é JSONB: sai do spread para ser serializado (ver
@@ -246,38 +317,58 @@ export async function updateProfile(
   // recorte nunca chegava a gravar — medido em beta: 0 de 18 perfis com crop.
   const { avatar_crop_data: rawCrop, ...restData } = data;
   const cropParam = toJsonbParam(rawCrop);
-  const exists = await db
-    .selectFrom('profiles')
-    .select('id')
-    .where('user_id', '=', userId)
-    .executeTakeFirst();
 
-  if (exists) {
-    await db
-      .updateTable('profiles')
-      .set({
-        ...restData,
-        avatar_crop_data: cropParam,
-        bio: sanitizedBio,
-        updated_at: new Date(),
-      })
+  // Leitura do nome anterior sob `FOR UPDATE`, escrita e auditoria numa transacao
+  // so, e a auditoria usa o valor que ESTA chamada gravou (achado de review, PR
+  // #342: sob concorrencia, reler a linha registrava o valor da outra requisicao).
+  await db.transaction().execute(async (trx) => {
+    const exists = await trx
+      .selectFrom('profiles')
+      .select(['id', 'display_name'])
       .where('user_id', '=', userId)
-      .execute();
-  } else {
-    await db
-      .insertInto('profiles')
-      .values({
-        user_id: userId,
-        display_name: data.display_name || 'Usuário',
-        bio: sanitizedBio || null,
-        avatar_url: data.avatar_url || null,
-        avatar_crop_data: cropParam ?? null,
-        avatar_width: data.avatar_width ?? null,
-        avatar_height: data.avatar_height ?? null,
-        languages: data.languages || [],
-      })
-      .execute();
-  }
+      .forUpdate()
+      .executeTakeFirst();
+
+    if (exists) {
+      await trx
+        .updateTable('profiles')
+        .set({
+          ...restData,
+          avatar_crop_data: cropParam,
+          bio: sanitizedBio,
+          updated_at: new Date(),
+        })
+        .where('user_id', '=', userId)
+        .execute();
+    } else {
+      await trx
+        .insertInto('profiles')
+        .values({
+          user_id: userId,
+          display_name: data.display_name || 'Usuário',
+          bio: sanitizedBio || null,
+          avatar_url: data.avatar_url || null,
+          avatar_crop_data: cropParam ?? null,
+          avatar_width: data.avatar_width ?? null,
+          avatar_height: data.avatar_height ?? null,
+          languages: data.languages || [],
+        })
+        .execute();
+    }
+
+    if (data.display_name !== undefined) {
+      await auditIdentityChange(
+        {
+          actorId: userId,
+          field: 'display_name',
+          from: exists?.display_name ?? null,
+          to: exists ? data.display_name : data.display_name || 'Usuário',
+          door,
+        },
+        trx,
+      );
+    }
+  });
 
   const result = await db
     .selectFrom('profiles')
@@ -328,32 +419,48 @@ export async function updatePlayerProfile(
 // UPDATE GM PROFILE
 // =============================================================================
 
-export async function updateGmProfile(userId: string, data: GmProfileUpdate): Promise<GmProfile> {
+export async function updateGmProfile(
+  userId: string,
+  data: GmProfileUpdate,
+  door = 'profileService.updateGmProfile',
+): Promise<GmProfile> {
   const sanitizedData: GmProfileUpdate = {
     ...data,
     bio_long: sanitizeOptionalUserMarkdown(data.bio_long),
     closed_group_description: sanitizeOptionalUserMarkdown(data.closed_group_description),
   };
-  // Verificar se já existe
-  const exists = await db
-    .selectFrom('gm_profiles')
-    .select('id')
-    .where('user_id', '=', userId)
-    .executeTakeFirst();
-
-  if (exists) {
-    // Update
-    await db
-      .updateTable('gm_profiles')
-      .set({
-        ...sanitizedData,
-        updated_at: new Date(),
-      })
+  // Mesma regra de `updateProfile`: leitura sob `FOR UPDATE`, escrita e auditoria
+  // do `nickname` na mesma transacao, com o valor que esta chamada gravou.
+  const criou = await db.transaction().execute(async (trx) => {
+    const exists = await trx
+      .selectFrom('gm_profiles')
+      .select(['id', 'nickname'])
       .where('user_id', '=', userId)
-      .execute();
-  } else {
+      .forUpdate()
+      .executeTakeFirst();
+
+    if (exists) {
+      await trx
+        .updateTable('gm_profiles')
+        .set({
+          ...sanitizedData,
+          updated_at: new Date(),
+        })
+        .where('user_id', '=', userId)
+        .execute();
+
+      // So quando o patch trouxe `nickname` (o PATCH reenvia o campo a cada salvamento).
+      if (data.nickname !== undefined) {
+        await auditIdentityChange(
+          { actorId: userId, field: 'nickname', from: exists.nickname ?? null, to: data.nickname ?? null, door, entityId: exists.id },
+          trx,
+        );
+      }
+      return false;
+    }
+
     // Insert (precisa de slug)
-    const { slug, nickname } = await prepareNewGmProfileIdentity(userId, sanitizedData);
+    const { slug, nickname } = await prepareNewGmProfileIdentity(userId, sanitizedData, trx);
 
     // `nickname` DEPOIS do spread (achado de review, PR #301). Na primeira
     // correcao a chave derivada vinha antes de `...sanitizedData`, e o patch
@@ -363,7 +470,7 @@ export async function updateGmProfile(userId: string, data: GmProfileUpdate): Pr
     // que E1 existe para impedir. `prepareNewGmProfileIdentity` ja recebeu o
     // patch e decidiu: usa o valor do mestre quando ele serve, cai no fallback
     // quando nao serve. Vindo por ultimo, e a decisao dela que prevalece.
-    await db
+    const criado = await trx
       .insertInto('gm_profiles')
       .values({
         user_id: userId,
@@ -371,10 +478,18 @@ export async function updateGmProfile(userId: string, data: GmProfileUpdate): Pr
         ...sanitizedData,
         nickname,
       })
-      .execute();
+      .returning('id')
+      .executeTakeFirstOrThrow();
 
-    await promoteUserToGm(userId);
-  }
+    // Perfil novo: `from` nulo, o nome nasceu aqui.
+    await auditIdentityChange(
+      { actorId: userId, field: 'nickname', from: null, to: nickname, door, entityId: criado.id },
+      trx,
+    );
+    return true;
+  });
+
+  if (criou) await promoteUserToGm(userId);
 
   const result = await db
     .selectFrom('gm_profiles')
@@ -470,107 +585,6 @@ export async function removeUserSystemByParams(
     .where('user_id', '=', userId)
     .where('system_id', '=', systemId)
     .where('type', '=', type)
-    .execute();
-}
-
-// =============================================================================
-// DISCORD
-// =============================================================================
-
-export interface DiscordStatus {
-  connected: boolean;
-  username: string | null;
-  verified: boolean;
-}
-
-export async function getDiscordStatus(userId: string): Promise<DiscordStatus> {
-  const gm = await db
-    .selectFrom('gm_profiles')
-    .select(['discord_connected', 'discord_username', 'covil_verified'])
-    .where('user_id', '=', userId)
-    .executeTakeFirst();
-
-  return {
-    connected: gm?.discord_connected || false,
-    username: gm?.discord_username || null,
-    verified: gm?.covil_verified || false,
-  };
-}
-
-export async function connectDiscord(
-  userId: string,
-  discordData: { username: string; id: string }
-): Promise<DiscordStatus> {
-  // Criar ou atualizar gm_profile
-  const exists = await db
-    .selectFrom('gm_profiles')
-    .select('id')
-    .where('user_id', '=', userId)
-    .executeTakeFirst();
-
-  if (exists) {
-    await db
-      .updateTable('gm_profiles')
-      .set({
-        discord_connected: true,
-        discord_username: discordData.username,
-        discord_id: discordData.id,
-        updated_at: new Date(),
-      })
-      .where('user_id', '=', userId)
-      .execute();
-  } else {
-    // Criar gm_profile se não existir. Sem patch: este caminho nao recebe campos
-    // do painel, entao a identidade sai inteira do usuario.
-    const { slug, nickname } = await prepareNewGmProfileIdentity(userId);
-
-    await db
-      .insertInto('gm_profiles')
-      .values({
-        user_id: userId,
-        slug,
-        nickname,
-        discord_connected: true,
-        discord_username: discordData.username,
-        discord_id: discordData.id,
-      })
-      .execute();
-
-    await promoteUserToGm(userId);
-  }
-
-  // Registrar em auth_providers
-  await db
-    .insertInto('auth_providers')
-    .values({
-      user_id: userId,
-      provider: 'discord',
-      provider_user_id: discordData.id,
-      provider_data: { username: discordData.username },
-    })
-    .onConflict((oc) => oc.columns(['provider', 'provider_user_id']).doNothing())
-    .execute();
-
-  return getDiscordStatus(userId);
-}
-
-export async function disconnectDiscord(userId: string): Promise<void> {
-  await db
-    .updateTable('gm_profiles')
-    .set({
-      discord_connected: false,
-      discord_username: null,
-      discord_id: null,
-      updated_at: new Date(),
-    })
-    .where('user_id', '=', userId)
-    .execute();
-
-  // Remover de auth_providers
-  await db
-    .deleteFrom('auth_providers')
-    .where('user_id', '=', userId)
-    .where('provider', '=', 'discord')
     .execute();
 }
 

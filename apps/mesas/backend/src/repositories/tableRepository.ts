@@ -1,8 +1,19 @@
 import { db } from '../db/index.js';
-import { Insertable, Updateable } from 'kysely';
-import { TablesTable, TableContactsTable, TableSchedulesTable } from '../db/types.js';
+import { Insertable, Updateable, Transaction } from 'kysely';
+import { TablesTable, TableContactsTable, TableSchedulesTable, Database } from '../db/types.js';
 import { sql } from 'kysely';
 import { hydrateTableSystemFields } from '../services/systemCatalogProvider.js';
+
+/**
+ * `slots_filled` é coluna legada (spec 106 T8.2): vagas são `slots_total` e `slots_open`. O
+ * `selectAll('t')` a devolveria ao editor e ao painel admin com valor velho que contradiz
+ * `slots_open`; sai da leitura até o `DROP COLUMN` (T8.9).
+ */
+export function withoutLegacySlots<T extends { slots_filled: number }>(table: T): Omit<T, 'slots_filled'> {
+  const rest: Omit<T, 'slots_filled'> & { slots_filled?: number } = { ...table };
+  delete rest.slots_filled;
+  return rest;
+}
 
 export class TableRepository {
   // Achado Codex (PR #145): system_id agora referencia o catalogo central
@@ -33,7 +44,7 @@ export class TableRepository {
       .executeTakeFirst();
     if (!table) return table;
     const [hydrated] = await hydrateTableSystemFields([table]);
-    return hydrated;
+    return withoutLegacySlots(hydrated);
   }
 
   /**
@@ -47,7 +58,7 @@ export class TableRepository {
       .executeTakeFirst();
     if (!table) return table;
     const [hydrated] = await hydrateTableSystemFields([table]);
-    return hydrated;
+    return withoutLegacySlots(hydrated);
   }
 
   /**
@@ -75,14 +86,16 @@ export class TableRepository {
   }
 
   /**
-   * Insere mesa com contatos e schedules em transação
+   * Insere mesa com contatos e schedules em transação. Com `outerTrx`, insere na transação do chamador
+   * (quem já segura um lock precisa que a inserção não abra outra conexão e espere por ele).
    */
   static async createTableWithRelations(
     tableData: Insertable<TablesTable>,
     contacts: Array<Omit<Insertable<TableContactsTable>, 'table_id'>>,
-    schedules?: Array<Omit<Insertable<TableSchedulesTable>, 'table_id'>>
+    schedules?: Array<Omit<Insertable<TableSchedulesTable>, 'table_id'>>,
+    outerTrx?: Transaction<Database>
   ) {
-    return await db.transaction().execute(async (trx) => {
+    const run = async (trx: Transaction<Database>) => {
       const [insertedTable] = await trx
         .insertInto('tables')
         .values(tableData)
@@ -129,7 +142,8 @@ export class TableRepository {
       }
 
       return insertedTable;
-    });
+    };
+    return outerTrx ? await run(outerTrx) : await db.transaction().execute(run);
   }
 
   /**

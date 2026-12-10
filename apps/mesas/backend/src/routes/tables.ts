@@ -1,10 +1,12 @@
 import { Router, Request, Response } from 'express';
-import { sql, type RawBuilder } from 'kysely';
+import { sql, type RawBuilder, type Transaction } from 'kysely';
 import { db } from '../db/index.js';
 import { authMiddleware, optionalAuth } from '../middleware/auth.js';
 import { logDatabaseError } from '../middleware/requestLogger.js';
 import { sanitizePublicImageUrl } from '../utils/publicImageUrl.js';
 import { serializeContact, serializeContacts } from '../utils/contactSerializer.js';
+import { recordTableMetric, type MetricAction } from '../services/tableMetrics.js';
+import { isValidSlugParam, readBodyField } from '../utils/validation.js';
 import {
   classifyTablePublicDisposition,
   importedTableExpiryDate,
@@ -25,7 +27,8 @@ import {
   filterCatalogTree,
   flattenTree,
 } from '../services/catalogClient.js';
-import type { TableModality, TableType, TableAudience, PriceType, ExperienceLevel, TableReportReason } from '../db/types.js';
+import type { Database, TableModality, TableType, TableAudience, PriceType, ExperienceLevel, TableReportReason } from '../db/types.js';
+import { tableGmDisplayNameSql } from '../utils/gmDisplayName.js';
 
 const VALID_REPORT_REASONS: Set<TableReportReason> = new Set(['golpe', 'conteudo_inadequado', 'spam', 'informacao_falsa', 'outro']);
 
@@ -205,15 +208,12 @@ router.get('/', async (req: Request, res: Response) => {
         't.age_rating',
         't.price_type',
         't.price_value',
-        // CORREÇÃO DT-05: Documentação de campos de vagas
-        // slots_total: Capacidade máxima da mesa (ex: 5 jogadores)
-        // slots_filled: Jogadores já inscritos/confirmados (ex: 3 jogadores)
-        // slots_open: Vagas abertas para recrutamento, controlado pelo mestre (ex: 2 vagas)
-        //   - Pode ser menor que (slots_total - slots_filled) se mestre fechar recrutamento
-        //   - Frontend deve usar slots_open para exibir "vagas disponíveis"
-        //   - Fallback: se NULL, calcular como (slots_total - slots_filled)
+        // Vagas (spec 106 T8.2): só dois números.
+        // slots_total: capacidade máxima da mesa (ex: 5 jogadores), o teto
+        // slots_open: vagas para entrar, controlado pelo mestre, de 0 até slots_total
+        //   - Frontend usa slots_open para exibir "vagas disponíveis"
+        //   - Não existe vaga "preenchida"; `slots_filled` é coluna legada, fora da leitura
         't.slots_total',
-        't.slots_filled',
         't.slots_open', // REQ-02: Vagas abertas para recrutamento
         't.language',
         't.experience_level',
@@ -242,7 +242,7 @@ router.get('/', async (req: Request, res: Response) => {
         'gm.slug as gm_slug',
         sql<string | null>`COALESCE(gm.avatar_url, p.avatar_url)`.as('gm_avatar_url'),
         'gm.badges as gm_badges',
-        sql<string>`COALESCE(gm.nickname, p.display_name)`.as('gm_display_name'),
+        tableGmDisplayNameSql().as('gm_display_name'),
         // T3.7/T8.6 (spec 081): rating resumido no card do catálogo.
         // `::float8` obrigatório: a coluna é NUMERIC(3,2) e o parser default do
         // `pg` devolve NUMERIC como string, que quebrava `.toFixed()` no
@@ -306,7 +306,7 @@ router.get('/', async (req: Request, res: Response) => {
         t.title ILIKE ${safeSearch}
         OR t.description ILIKE ${safeSearch}
         OR ${systemIdsSql}
-        OR COALESCE(gm.nickname, p.display_name) ILIKE ${safeSearch}
+        OR ${tableGmDisplayNameSql()} ILIKE ${safeSearch}
       )`);
     }
 
@@ -798,6 +798,8 @@ async function buildClosedTablePayload(table: {
   archived_by: string | null;
   closed_reason: string | null;
   updated_at: Date | string | null;
+  gm_user_id?: string | null;
+  master_display_name?: string | null;
 }): Promise<{
   /**
    * T7.8 (spec 090) — `id` entrou no payload do `410` para a conversa da mesa
@@ -861,13 +863,25 @@ async function buildClosedTablePayload(table: {
   // nas 64 mesas antigas, que nunca terão `archived_by`.
   let closedByName: string | null = null;
   if (table.archived_by) {
+    // Colunas tipadas, não `sql` cru: o COALESCE antigo citava `u.name`, que
+    // `users` não tem — o Postgres respondia `column u.name does not exist` e
+    // toda mesa encerrada com autor gravado devolvia 500 (logs do mesas-api,
+    // 2026-10-12). Com o select tipado, coluna inexistente é erro de compilação.
+    // Fallback igual ao de `activityLog.ts`: nome de exibição, senão username.
     const actor = await db
       .selectFrom('users as u')
       .leftJoin('profiles as p', 'p.user_id', 'u.id')
-      .select([sql<string | null>`COALESCE(p.display_name, u.name)`.as('display_name')])
+      // R4 (spec 106): "encerrada pelo mestre X" é texto público; quando quem
+      // encerrou é o mestre da mesa, o nome é o das demais superfícies (sobrescrita
+      // da mesa > nickname). Administração mantém o próprio nome.
+      .leftJoin('gm_profiles as gm', 'gm.user_id', 'u.id')
+      .select(['gm.nickname', 'p.display_name', 'u.username'])
       .where('u.id', '=', table.archived_by)
       .executeTakeFirst();
-    closedByName = actor?.display_name ?? null;
+    const closedByGm = table.archived_by === table.gm_user_id;
+    closedByName = (closedByGm
+      ? table.master_display_name?.trim() || actor?.nickname
+      : null) || actor?.display_name || actor?.username || null;
   }
 
   return {
@@ -885,7 +899,7 @@ router.get('/:slug', async (req: Request, res: Response) => {
   const { slug } = req.params;
 
   // CORREÇÃO A-HIGH-02: Validar formato do slug antes de usar em query
-  if (!slug || slug.length > 200 || !/^[a-z0-9-]+$/i.test(slug)) {
+  if (!isValidSlugParam(slug)) {
     return res.status(400).json({ error: 'Slug inválido.' });
   }
 
@@ -910,7 +924,6 @@ router.get('/:slug', async (req: Request, res: Response) => {
         't.suggested_donation_value',
         't.price_frequency',
         't.slots_total',
-        't.slots_filled',
         't.slots_open', // REQ-02: Vagas abertas para recrutamento
         't.language',
         't.experience_level',
@@ -990,7 +1003,7 @@ router.get('/:slug', async (req: Request, res: Response) => {
         sql<string | null>`COALESCE(gm.avatar_url, p.avatar_url)`.as('gm_avatar_url'),
         'gm.badges as gm_badges',
         'u.id as gm_user_id', // CORREÇÃO DT-025: Adicionar user_id para verificação de ownership
-        sql<string>`COALESCE(gm.nickname, p.display_name)`.as('gm_display_name'),
+        tableGmDisplayNameSql().as('gm_display_name'),
         'gm.bio_long as gm_bio_long', // CORREÇÃO REG-13: Renomeado para evitar conflito com t.gm_bio
         // T6 (spec 081): rating resumido no card da mesa. `::float8` pelo mesmo
         // motivo do SELECT do catálogo acima — NUMERIC vira string no `pg`.
@@ -1114,111 +1127,102 @@ router.get('/:slug', async (req: Request, res: Response) => {
   }
 });
 
+/** Tipos de clique do `click_breakdown` do painel do mestre (`gmPanel.ts`). */
+const CLICK_BREAKDOWN_TYPES = ['refactored_v4', 'cta_entrar', 'link_vtt'] as const;
+
+function isClickBreakdownType(value: unknown): value is (typeof CLICK_BREAKDOWN_TYPES)[number] {
+  return typeof value === 'string' && (CLICK_BREAKDOWN_TYPES as readonly string[]).includes(value);
+}
+
+/**
+ * Mesa pública por slug, para as rotas de métrica (`view`, `click`, `contact`).
+ *
+ * As três repetiam o mesmo `select` + `isPublicTable` (Sonar: 68% de duplicação
+ * nas linhas novas de `tables.ts`, spec 105). O critério de visibilidade tem de
+ * ser o mesmo nas três; cópia é onde ele diverge.
+ */
+async function findPublicTableIdBySlug(slug: string): Promise<string | null> {
+  const table = await db
+    .selectFrom('tables as t')
+    .select(['t.id', 't.status', 't.archived_at', 't.origin', 't.created_at', 't.starts_at'])
+    .where('t.slug', '=', slug)
+    .where('t.status', '=', 'active')
+    .where('t.archived_at', 'is', null)
+    .executeTakeFirst();
+  return table && isPublicTable(table) ? table.id : null;
+}
+
+/**
+ * Handler das rotas de métrica (`view`, `click`, `contact`): valida o slug,
+ * resolve a mesa pública e registra a ação. As três repetiam essa casca inteira
+ * (Sonar, duplicação em código novo na PR #338); só mudam a ação, a mensagem de
+ * erro e, no `click`, a escrita extra na mesma transação.
+ *
+ * Validação de slug igual nas três (spec 105). Antes a `/view` mandava
+ * qualquer string para a query; o resultado era 404, agora é 400.
+ */
+function tableMetricHandler(
+  action: MetricAction,
+  errorMessage: string,
+  buildOnCounted?: (req: Request, tableId: string) => ((trx: Transaction<Database>) => Promise<void>) | undefined,
+) {
+  return async (req: Request, res: Response) => {
+    const { slug } = req.params;
+    if (!isValidSlugParam(slug)) {
+      return res.status(400).json({ error: 'Slug inválido.' });
+    }
+
+    try {
+      const tableId = await findPublicTableIdBySlug(slug);
+      if (!tableId) {
+        return res.status(404).json({ error: 'Mesa não encontrada.' });
+      }
+
+      // Evento + contador, com dedupe por visitante (spec 105 M2).
+      await recordTableMetric(tableId, action, req, buildOnCounted?.(req, tableId));
+      res.json({ success: true });
+    } catch (error) {
+      console.error(`[POST /tables/:slug/${action}]`, error);
+      res.status(500).json({ error: errorMessage });
+    }
+  };
+}
+
+/**
+ * Detalhamento por tipo de clique, lido pelo painel do mestre (`gmPanel.ts`,
+ * `click_breakdown`). Até a spec 105 só entravam `with_metrics`/
+ * `without_metrics`, de um A/B test que nenhum frontend envia; o frontend manda
+ * o tipo (`refactored_v4`, `cta_entrar`, `link_vtt`), que era descartado.
+ * Medido em produção (2026-10-12): `table_click_events` com 0 linhas, painel
+ * sempre zerado. Grava só o clique que contou, na mesma transação do contador,
+ * para o detalhamento somar o mesmo que `clicks_count`.
+ *
+ * `variant` é opcional; requisição sem body também é válida (spec 089 T6B.1:
+ * destructuring de undefined devolvia 500).
+ */
+function clickBreakdownWriter(req: Request, tableId: string) {
+  const variant = readBodyField(req.body, 'variant');
+  if (!isClickBreakdownType(variant)) return undefined;
+  return async (trx: Transaction<Database>) => {
+    await trx.insertInto('table_click_events').values({ table_id: tableId, variant }).execute();
+  };
+}
+
 // POST /api/v1/tables/:slug/view — Registrar visualização
-router.post('/:slug/view', async (req: Request, res: Response) => {
-  const { slug } = req.params;
+router.post('/:slug/view', tableMetricHandler('view', 'Erro ao registrar visualização.'));
 
-  try {
-    // Buscar mesa pelo slug
-    const table = await db
-      .selectFrom('tables as t')
-      .select(['t.id', 't.status', 't.archived_at', 't.origin', 't.created_at', 't.starts_at'])
-      .where('t.slug', '=', slug)
-      .where('t.status', '=', 'active')
-      .where('t.archived_at', 'is', null)
-      .executeTakeFirst();
+// POST /api/v1/tables/:slug/click — Registrar clique (CTR e detalhamento por tipo)
+router.post('/:slug/click', tableMetricHandler('click', 'Erro ao registrar clique.', clickBreakdownWriter));
 
-    if (!table || !isPublicTable(table)) {
-      return res.status(404).json({ error: 'Mesa não encontrada.' });
-    }
-
-    // Incrementar contador de visualizações
-    await db
-      .insertInto('table_metrics')
-      .values({
-        table_id: table.id,
-        views_count: 1,
-      })
-      .onConflict((oc) =>
-        oc.column('table_id').doUpdateSet({
-          views_count: sql`table_metrics.views_count + 1`,
-          updated_at: sql`NOW()`,
-        })
-      )
-      .execute();
-
-    res.json({ success: true });
-  } catch (error) {
-    console.error('[POST /tables/:slug/view]', error);
-    res.status(500).json({ error: 'Erro ao registrar visualização.' });
-  }
-});
-
-// POST /api/v1/tables/:slug/click — Registrar clique (para CTR tracking e A/B test)
-router.post('/:slug/click', async (req: Request, res: Response) => {
-  const { slug } = req.params;
-  // `variant` é opcional; requisição sem body também é válida.
-  // Achado durante T6B.1 (spec 089): destructuring de undefined devolvia 500.
-  // `req.body` é `unknown` até ser normalizado (regra pétrea): o `as` anterior
-  // afirmava `variant?: string` sobre payload que pode ser array, número ou
-  // `{variant: {}}` (achado de review, P2). Aqui a afirmação vira verificação.
-  const body: unknown = req.body;
-  const variant =
-    typeof body === 'object' && body !== null && !Array.isArray(body)
-      ? (body as Record<string, unknown>).variant
-      : undefined;
-
-  // CORREÇÃO UX-SENIOR-02: Validar formato do slug
-  if (!slug || slug.length > 200 || !/^[a-z0-9-]+$/i.test(slug)) {
-    return res.status(400).json({ error: 'Slug inválido.' });
-  }
-
-  try {
-    // Buscar mesa pelo slug
-    const table = await db
-      .selectFrom('tables as t')
-      .select(['t.id', 't.status', 't.archived_at', 't.origin', 't.created_at', 't.starts_at'])
-      .where('t.slug', '=', slug)
-      .where('t.status', '=', 'active')
-      .where('t.archived_at', 'is', null)
-      .executeTakeFirst();
-
-    if (!table || !isPublicTable(table)) {
-      return res.status(404).json({ error: 'Mesa não encontrada.' });
-    }
-
-    // Incrementar contador de cliques em table_metrics
-    await db
-      .insertInto('table_metrics')
-      .values({
-        table_id: table.id,
-        clicks_count: 1,
-      })
-      .onConflict((oc) =>
-        oc.column('table_id').doUpdateSet({
-          clicks_count: sql`table_metrics.clicks_count + 1`,
-          updated_at: sql`NOW()`,
-        })
-      )
-      .execute();
-
-    // Registrar evento de clique para A/B test (se variant fornecida)
-    if (variant && (variant === 'with_metrics' || variant === 'without_metrics')) {
-      await db
-        .insertInto('table_click_events')
-        .values({
-          table_id: table.id,
-          variant,
-        })
-        .execute();
-    }
-
-    res.json({ success: true });
-  } catch (error) {
-    console.error('[POST /tables/:slug/click]', error);
-    res.status(500).json({ error: 'Erro ao registrar clique.' });
-  }
-});
+// POST /api/v1/tables/:slug/contact — Registrar contato iniciado (spec 105 M1)
+//
+// "Contato" é o visitante abrir o canal do mestre (WhatsApp, Discord, e-mail,
+// formulário). É a conversão do produto. Até aqui o `contacts_count` só crescia
+// por `POST /api/v1/gm/tables/:id/contact`, rota que nenhum frontend chamava —
+// medido em produção (2026-10-12): soma 1 em 206 mesas. O canal não é gravado no
+// banco (a tabela de evento não tem coluna para ele); vai para o GA4 no
+// `contact_click`.
+router.post('/:slug/contact', tableMetricHandler('contact', 'Erro ao registrar contato.'));
 
 // GET /api/v1/tables/:slug/favorite — Estado de favorito do usuário logado (401 se não logado)
 router.get('/:slug/favorite', authMiddleware, async (req: Request, res: Response) => {
@@ -1226,22 +1230,15 @@ router.get('/:slug/favorite', authMiddleware, async (req: Request, res: Response
   const userId = req.user!.userId;
 
   try {
-    const table = await db
-      .selectFrom('tables as t')
-      .select(['t.id', 't.status', 't.archived_at', 't.origin', 't.created_at', 't.starts_at'])
-      .where('t.slug', '=', slug)
-      .where('t.status', '=', 'active')
-      .where('t.archived_at', 'is', null)
-      .executeTakeFirst();
-
-    if (!table || !isPublicTable(table)) {
+    const tableId = await findPublicTableIdBySlug(slug);
+    if (!tableId) {
       return res.status(404).json({ error: 'Mesa não encontrada.' });
     }
 
     const favorite = await db
       .selectFrom('table_favorites')
       .select(['id'])
-      .where('table_id', '=', table.id)
+      .where('table_id', '=', tableId)
       .where('user_id', '=', userId)
       .executeTakeFirst();
 
@@ -1258,15 +1255,8 @@ router.post('/:slug/favorite', authMiddleware, async (req: Request, res: Respons
   const userId = req.user!.userId;
 
   try {
-    const table = await db
-      .selectFrom('tables as t')
-      .select(['t.id', 't.status', 't.archived_at', 't.origin', 't.created_at', 't.starts_at'])
-      .where('t.slug', '=', slug)
-      .where('t.status', '=', 'active')
-      .where('t.archived_at', 'is', null)
-      .executeTakeFirst();
-
-    if (!table || !isPublicTable(table)) {
+    const tableId = await findPublicTableIdBySlug(slug);
+    if (!tableId) {
       return res.status(404).json({ error: 'Mesa não encontrada.' });
     }
 
@@ -1277,7 +1267,7 @@ router.post('/:slug/favorite', authMiddleware, async (req: Request, res: Respons
       const existing = await trx
         .selectFrom('table_favorites')
         .select(['id'])
-        .where('table_id', '=', table.id)
+        .where('table_id', '=', tableId)
         .where('user_id', '=', userId)
         .forUpdate()
         .executeTakeFirst();
@@ -1287,18 +1277,18 @@ router.post('/:slug/favorite', authMiddleware, async (req: Request, res: Respons
         await trx
           .updateTable('table_metrics')
           .set({ favorites_count: sql`GREATEST(favorites_count - 1, 0)`, updated_at: sql`NOW()` })
-          .where('table_id', '=', table.id)
+          .where('table_id', '=', tableId)
           .execute();
         return false;
       }
 
       await trx
         .insertInto('table_favorites')
-        .values({ table_id: table.id, user_id: userId })
+        .values({ table_id: tableId, user_id: userId })
         .execute();
       await trx
         .insertInto('table_metrics')
-        .values({ table_id: table.id, favorites_count: 1 })
+        .values({ table_id: tableId, favorites_count: 1 })
         .onConflict((oc) =>
           oc.column('table_id').doUpdateSet({
             favorites_count: sql`table_metrics.favorites_count + 1`,

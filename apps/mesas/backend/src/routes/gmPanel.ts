@@ -15,7 +15,6 @@ import {
   bioSuggestionsUserRateLimiter,
 } from '../middleware/rateLimit.js';
 import { resolveActorName } from '../services/actorNameResolver.js';
-import crypto from 'crypto';
 import {
   createTableSchema,
   updateTableSchema,
@@ -45,6 +44,9 @@ import {
 } from '../utils/userMarkdown.js';
 import { parseTextForPreview } from '../discord/parseTextForPreview.js';
 import { extractProfileBioAttributes } from '../discord/llmAssist.js';
+import { prepareNewGmProfileIdentity } from '../services/profileService.js';
+import { isGmSlugTaken } from '../services/gmSlug.js';
+import { auditIdentityChange, auditIdentityRejected } from '../services/identityAudit.js';
 import {
   loadSystemsForParser,
   loadVttPlatformsForParser,
@@ -53,6 +55,7 @@ import {
 } from '../discord/shared.js';
 import { loadActiveLabelAliases } from '../discord/learningRules.js';
 import { z } from 'zod';
+import { UUID_RE } from '../utils/validation.js';
 
 /**
  * Teto de `languages`/`specialties`/`badges` (achado de review, PR #301).
@@ -130,7 +133,6 @@ const isSellingPoint = (point: unknown): point is SellingPoint => {
  * atravessava a validação e derrubava o PUT com 500 — a mesma classe de falha
  * que esta PR corrige em `db/jsonb.ts`.
  */
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function sanitizeUuidList(value: unknown): string[] | undefined {
   return Array.isArray(value)
@@ -183,14 +185,6 @@ const getErrorMessage = (error: unknown): string =>
 // CONSTANTES
 // ============================================================================
 
-const METRIC_THROTTLE_WINDOWS = {
-  view: 15 * 60 * 1000,
-  click: 5 * 60 * 1000,
-  contact: 30 * 60 * 1000,
-  favorite: 24 * 60 * 60 * 1000,
-} as const;
-
-type MetricAction = keyof typeof METRIC_THROTTLE_WINDOWS;
 type QuartileTag = 'q1' | 'q2' | 'q3' | 'q4';
 
 function toQuartile(value: number, quartiles: { p25: number; p50: number; p75: number }): QuartileTag {
@@ -206,47 +200,6 @@ function quartileLabel(quartile: QuartileTag): string {
   if (quartile === 'q3') return 'Acima da maioria';
   return 'Entre as mais vistas';
 }
-
-
-function getClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (forwarded && typeof forwarded === 'string') {
-    return forwarded.split(',')[0].trim();
-  }
-  const realIp = req.headers['x-real-ip'];
-  if (realIp && typeof realIp === 'string') {
-    return realIp.trim();
-  }
-  return req.socket.remoteAddress || 'unknown';
-}
-
-function generateFingerprint(req: Request): string {
-  const ip = getClientIp(req);
-  const userAgent = req.headers['user-agent'] || 'unknown';
-  const raw = `${ip}:${userAgent}`;
-  return crypto.createHash('sha256').update(raw).digest('hex');
-}
-
-async function shouldCountMetric(
-  tableId: string,
-  action: MetricAction,
-  fingerprint: string
-): Promise<boolean> {
-  const windowMs = METRIC_THROTTLE_WINDOWS[action];
-  const cutoff = new Date(Date.now() - windowMs);
-
-  const recentEvent = await db
-    .selectFrom('table_metric_events')
-    .select('id')
-    .where('table_id', '=', tableId)
-    .where('action', '=', action)
-    .where('fingerprint_hash', '=', fingerprint)
-    .where('created_at', '>', cutoff)
-    .executeTakeFirst();
-
-  return !recentEvent;
-}
-
 
 
 // ============================================================================
@@ -273,11 +226,15 @@ router.post('/profile', authMiddleware, async (req: Request, res: Response) => {
     contact_methods,
   } = req.body;
 
-  if (!slug || typeof slug !== 'string' || !/^[a-z0-9-]+$/.test(slug)) {
+  // Spec 106 R1/R2: slug e nickname são opcionais. Quando faltam, o backend os
+  // deriva (nunca do e-mail); quando vêm, valem como patch e seguem o contrato.
+  if (slug !== undefined && (typeof slug !== 'string' || !/^[a-z0-9-]+$/.test(slug))) {
+    await auditIdentityRejected({ actorId: userId, field: 'slug', attempted: slug, reason: 'format', door: 'POST /gm/profile' });
     return res.status(400).json({ error: 'Slug inválido. Use apenas letras minúsculas, números e hífens.' });
   }
 
-  if (!nickname || typeof nickname !== 'string' || nickname.trim().length < 2 || nickname.trim().length > 40) {
+  if (nickname !== undefined && (typeof nickname !== 'string' || [...nickname.trim()].length < 2 || [...nickname.trim()].length > 40)) {
+    await auditIdentityRejected({ actorId: userId, field: 'nickname', attempted: nickname, reason: 'length', door: 'POST /gm/profile' });
     return res.status(400).json({ error: 'Nickname inválido. Use entre 2 e 40 caracteres.' });
   }
 
@@ -331,13 +288,18 @@ router.post('/profile', authMiddleware, async (req: Request, res: Response) => {
       : null;
 
   try {
-    const existing = await db
-      .selectFrom('gm_profiles')
-      .select('id')
-      .where('slug', '=', slug)
-      .executeTakeFirst();
+    const derived = slug === undefined || nickname === undefined
+      ? await prepareNewGmProfileIdentity(userId, { nickname })
+      : null;
+    const finalSlug: string = slug ?? derived!.slug;
+    const finalNickname: string = (nickname ?? derived!.nickname).trim();
+
+    // Só o slug vindo do cliente pode colidir: o derivado já saiu livre.
+    // Inclui slug antigo (`gm_slug_redirects`): perfil novo nao herda o 301 de outro.
+    const existing = slug === undefined ? false : await isGmSlugTaken(slug);
 
     if (existing) {
+      await auditIdentityRejected({ actorId: userId, field: 'slug', attempted: slug, reason: 'taken', door: 'POST /gm/profile' });
       return res.status(409).json({ error: 'Este slug de mestre já está em uso.' });
     }
 
@@ -345,8 +307,8 @@ router.post('/profile', authMiddleware, async (req: Request, res: Response) => {
       .insertInto('gm_profiles')
       .values({
         user_id: userId,
-        slug,
-        nickname: nickname.trim(),
+        slug: finalSlug,
+        nickname: finalNickname,
         bio_long: safeBioLong,
         languages: safeLanguages,
         specialties: safeSpecialties,
@@ -397,6 +359,16 @@ router.post('/profile', authMiddleware, async (req: Request, res: Response) => {
       .where('role', '=', 'player')
       .execute();
 
+    // O nome nasce aqui (`from` nulo): sem esta linha o perfil do Victor nao deixou rastro.
+    await auditIdentityChange({
+      actorId: userId,
+      field: 'nickname',
+      from: null,
+      to: finalNickname,
+      door: 'POST /gm/profile',
+      entityId: gmProfile.id,
+    });
+
     return res.status(201).json({
       data: {
         ...gmProfile,
@@ -446,7 +418,8 @@ router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
   const bannerFrame = normalizeImageFramePatch(req.body, 'banner');
 
   if (nickname !== undefined) {
-    if (typeof nickname !== 'string' || nickname.trim().length < 2 || nickname.trim().length > 40) {
+    if (typeof nickname !== 'string' || [...nickname.trim()].length < 2 || [...nickname.trim()].length > 40) {
+      await auditIdentityRejected({ actorId: userId, field: 'nickname', attempted: nickname, reason: 'length', door: 'PUT /gm/profile' });
       return res.status(400).json({ error: 'Nickname inválido. Use entre 2 e 40 caracteres.' });
     }
   }
@@ -523,7 +496,7 @@ router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
   try {
     const gmProfile = await db
       .selectFrom('gm_profiles')
-      .select(['id'])
+      .select(['id', 'nickname'])
       .where('user_id', '=', userId)
       .executeTakeFirst();
 
@@ -600,6 +573,17 @@ router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
       ])
         .execute();
     });
+
+    if (safeNickname !== undefined) {
+      await auditIdentityChange({
+        actorId: userId,
+        field: 'nickname',
+        from: gmProfile.nickname ?? null,
+        to: safeNickname,
+        door: 'PUT /gm/profile',
+        entityId: gmProfile.id,
+      });
+    }
 
     return res.json({
       data: {
@@ -772,7 +756,7 @@ router.get('/tables/:id', authMiddleware, async (req: Request, res: Response) =>
       banner_url: sanitizePublicImageUrl(tableData.banner_url),
       contacts,
       schedules,
-      slots_available: (tableData.slots_total ?? 0) - (tableData.slots_filled ?? 0),
+      // D11 (spec 106): vagas são as que o mestre controla (slots_open), não total - filled.
     };
 
     return res.json({ data: responseData });
@@ -1074,14 +1058,13 @@ router.put('/tables/:id', authMiddleware, async (req: Request, res: Response) =>
       // Campos de vagas: mesma razão, para validar o ESTADO RESULTANTE do PUT
       // parcial antes de bater no CHECK do Postgres (achado Codex PR #285).
       slots_total: number;
-      slots_filled: number;
       slots_open: number;
     } | undefined;
     let updaterGmProfileId: string | null = null;
     if (userRole === 'admin') {
       existingTable = await db
         .selectFrom('tables')
-        .select(['id', 'gm_id', 'system_id', 'slug', 'banner_url', 'status', 'price_type', 'price_value', 'price_value_monthly', 'accepts_donations', 'suggested_donation_value', 'slots_total', 'slots_filled', 'slots_open'])
+        .select(['id', 'gm_id', 'system_id', 'slug', 'banner_url', 'status', 'price_type', 'price_value', 'price_value_monthly', 'accepts_donations', 'suggested_donation_value', 'slots_total', 'slots_open'])
         .where('id', '=', id)
         .executeTakeFirst();
     } else {
@@ -1098,7 +1081,7 @@ router.put('/tables/:id', authMiddleware, async (req: Request, res: Response) =>
 
       existingTable = await db
         .selectFrom('tables')
-        .select(['id', 'gm_id', 'system_id', 'slug', 'banner_url', 'status', 'price_type', 'price_value', 'price_value_monthly', 'accepts_donations', 'suggested_donation_value', 'slots_total', 'slots_filled', 'slots_open'])
+        .select(['id', 'gm_id', 'system_id', 'slug', 'banner_url', 'status', 'price_type', 'price_value', 'price_value_monthly', 'accepts_donations', 'suggested_donation_value', 'slots_total', 'slots_open'])
         .where('id', '=', id)
         .where('gm_id', '=', gmProfile.id)
         .executeTakeFirst();
@@ -1116,11 +1099,10 @@ router.put('/tables/:id', authMiddleware, async (req: Request, res: Response) =>
     //   - cobrança (achado Codex PR #283): `{ accepts_donations: true }` numa
     //     mesa paga parseava price_type como 'gratuita' (default do schema) e
     //     gravava doação em mesa paga com o preço preservado;
-    //   - vagas (achado Codex PR #285): o refine só compara slots_filled com
-    //     slots_total quando os DOIS vêm no body, então um PUT só com
-    //     `slots_total` reduzido abaixo do slots_filled salvo — o que o form
-    //     de edição envia — passava e batia no CHECK `slots_filled_valid` do
-    //     Postgres, devolvendo 500 em vez de 400 com mensagem.
+    //   - vagas (achado Codex PR #285): um PUT só com `slots_total` reduzido
+    //     abaixo do slots_open salvo — o que o form de edição envia — passava
+    //     e batia no CHECK `check_slots_valid` do Postgres, devolvendo 500 em
+    //     vez de 400 com mensagem.
     const rawBody = req.body as Record<string, unknown>;
     const effectiveStateChecks = [
       pricingConsistencySchema.safeParse(mergePricingState(data, rawBody, existingTable)),
@@ -1200,15 +1182,16 @@ router.put('/tables/:id', authMiddleware, async (req: Request, res: Response) =>
       price_frequency: data.price_frequency,
       // Mesma causa do price_type acima (achado Codex, PR #285): o
       // `.partial()` NAO remove os `.default()` do baseTableSchema, entao
-      // `updateTableSchema.parse({ title })` materializa `slots_total: 4` e
-      // `slots_filled: 0` mesmo sem o cliente ter enviado nada de vagas —
-      // medido. Gravar isso rebaixava a mesa aos defaults num PUT parcial:
-      // 94 das 114 mesas em producao tem `slots_total <> 4 or
-      // slots_filled <> 0` e seriam corrompidas ao editar so o titulo.
+      // `updateTableSchema.parse({ title })` materializa `slots_total: 4` mesmo
+      // sem o cliente ter enviado nada de vagas — medido. Gravar isso rebaixava
+      // a mesa ao default num PUT parcial: a maioria das mesas em producao tem
+      // `slots_total <> 4` e seria corrompida ao editar so o titulo.
       // `hasOwn` no body cru e o unico sinal confiavel de "foi enviado";
       // omitido fica undefined e o Kysely preserva o valor salvo.
       slots_total: Object.hasOwn(req.body, 'slots_total') ? data.slots_total : undefined,
-      slots_filled: Object.hasOwn(req.body, 'slots_filled') ? data.slots_filled : undefined,
+      // Coluna legada, ignorada na leitura: ao mexer no total, zera, senão o CHECK
+      // `slots_filled_valid` (filled <= total) barra reduzir o total de mesa antiga.
+      slots_filled: Object.hasOwn(req.body, 'slots_total') ? 0 : undefined,
       slots_open: Object.hasOwn(req.body, 'slots_open') ? data.slots_open : undefined,
       language: data.language,
       experience_level: data.experience_level,
@@ -1370,7 +1353,6 @@ router.get('/tables', authMiddleware, async (req: Request, res: Response) => {
         't.suggested_donation_value',
         't.price_frequency',
         't.slots_total',
-        't.slots_filled',
         't.slots_open',
         't.language',
         't.experience_level',
@@ -1749,155 +1731,10 @@ router.delete('/tables/:id', authMiddleware, async (req: Request, res: Response)
 // ROTAS DE MÉTRICAS
 // ============================================================================
 
-router.post('/tables/:slug/view', async (req: Request, res: Response) => {
-  const { slug } = req.params;
-
-  try {
-    const table = await db
-      .selectFrom('tables')
-      .select('id')
-      .where('slug', '=', slug)
-      .executeTakeFirst();
-
-    if (!table) return res.sendStatus(404);
-
-    const fingerprint = generateFingerprint(req);
-    const shouldCount = await shouldCountMetric(table.id, 'view', fingerprint);
-
-    if (!shouldCount) return res.sendStatus(202);
-
-    await db.transaction().execute(async (trx) => {
-      await trx
-        .insertInto('table_metric_events')
-        .values({ table_id: table.id, action: 'view', fingerprint_hash: fingerprint })
-        .execute();
-
-      await trx
-        .insertInto('table_metrics')
-        .values({ table_id: table.id, views_count: 1 })
-        .onConflict((oc) =>
-          oc.column('table_id').doUpdateSet({
-            views_count: sql`table_metrics.views_count + 1`,
-            updated_at: sql`NOW()`,
-          })
-        )
-        .execute();
-    });
-
-    res.sendStatus(200);
-  } catch (error) {
-    console.error('[POST /tables/:slug/view]', error);
-    res.sendStatus(500);
-  }
-});
-
-router.post('/tables/:id/click', async (req: Request, res: Response) => {
-  const { id } = req.params;
-
-  try {
-    const table = await db.selectFrom('tables').select('id').where('id', '=', id).executeTakeFirst();
-    if (!table) return res.sendStatus(404);
-
-    const fingerprint = generateFingerprint(req);
-    const shouldCount = await shouldCountMetric(id, 'click', fingerprint);
-    if (!shouldCount) return res.sendStatus(202);
-
-    await db.transaction().execute(async (trx) => {
-      await trx
-        .insertInto('table_metric_events')
-        .values({ table_id: id, action: 'click', fingerprint_hash: fingerprint })
-        .execute();
-
-      await trx
-        .insertInto('table_metrics')
-        .values({ table_id: id, clicks_count: 1 })
-        .onConflict((oc) =>
-          oc.column('table_id').doUpdateSet({
-            clicks_count: sql`table_metrics.clicks_count + 1`,
-            updated_at: sql`NOW()`,
-          })
-        )
-        .execute();
-    });
-
-    res.sendStatus(200);
-  } catch (error) {
-    console.error('[POST /tables/:id/click]', error);
-    res.sendStatus(500);
-  }
-});
-
-router.post('/tables/:id/contact', async (req: Request, res: Response) => {
-  const { id } = req.params;
-
-  try {
-    const table = await db.selectFrom('tables').select('id').where('id', '=', id).executeTakeFirst();
-    if (!table) return res.sendStatus(404);
-
-    const fingerprint = generateFingerprint(req);
-    const shouldCount = await shouldCountMetric(id, 'contact', fingerprint);
-    if (!shouldCount) return res.sendStatus(202);
-
-    await db.transaction().execute(async (trx) => {
-      await trx
-        .insertInto('table_metric_events')
-        .values({ table_id: id, action: 'contact', fingerprint_hash: fingerprint })
-        .execute();
-
-      await trx
-        .insertInto('table_metrics')
-        .values({ table_id: id, contacts_count: 1 })
-        .onConflict((oc) =>
-          oc.column('table_id').doUpdateSet({
-            contacts_count: sql`table_metrics.contacts_count + 1`,
-            updated_at: sql`NOW()`,
-          })
-        )
-        .execute();
-    });
-
-    res.sendStatus(200);
-  } catch (error) {
-    console.error('[POST /tables/:id/contact]', error);
-    res.sendStatus(500);
-  }
-});
-
-router.post('/tables/:id/favorite', async (req: Request, res: Response) => {
-  const { id } = req.params;
-
-  try {
-    const table = await db.selectFrom('tables').select('id').where('id', '=', id).executeTakeFirst();
-    if (!table) return res.sendStatus(404);
-
-    const fingerprint = generateFingerprint(req);
-    const shouldCount = await shouldCountMetric(id, 'favorite', fingerprint);
-    if (!shouldCount) return res.sendStatus(202);
-
-    await db.transaction().execute(async (trx) => {
-      await trx
-        .insertInto('table_metric_events')
-        .values({ table_id: id, action: 'favorite', fingerprint_hash: fingerprint })
-        .execute();
-
-      await trx
-        .insertInto('table_metrics')
-        .values({ table_id: id, favorites_count: 1 })
-        .onConflict((oc) =>
-          oc.column('table_id').doUpdateSet({
-            favorites_count: sql`table_metrics.favorites_count + 1`,
-            updated_at: sql`NOW()`,
-          })
-        )
-        .execute();
-    });
-
-    res.sendStatus(200);
-  } catch (error) {
-    console.error('[POST /tables/:id/favorite]', error);
-    res.sendStatus(500);
-  }
-});
+// As rotas de métrica que viviam aqui (`/api/v1/gm/tables/.../view|click|contact|favorite`)
+// foram removidas na spec 105: nenhum frontend as chamava (medido por busca em
+// `apps/`, `packages/` e `scripts/`, 2026-10-12). A lógica foi para
+// `services/tableMetrics.ts` e é usada pelas rotas públicas `/api/v1/tables/:slug/*`.
 
 // GET /api/v1/gm/insights — Dashboard de insights agregados
 router.get('/insights', authMiddleware, async (req: Request, res: Response) => {

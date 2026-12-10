@@ -1,7 +1,7 @@
 {
   "metadata": {
-    "total": 296,
-    "uniqueEndpoints": 271,
+    "total": 301,
+    "uniqueEndpoints": 276,
     "byApp": {
       "accounts-frontend": {
         "total": 8,
@@ -38,16 +38,16 @@
         }
       },
       "mesas-frontend": {
-        "total": 178,
+        "total": 183,
         "byConfidence": {
-          "medium": 76,
-          "high": 102
+          "medium": 75,
+          "high": 108
         },
         "byPattern": {
           "unknown": 4,
-          "template-literal": 70,
-          "service-wrapper": 45,
-          "literal": 59
+          "template-literal": 69,
+          "service-wrapper": 49,
+          "literal": 61
         }
       },
       "packages/auth": {
@@ -966,7 +966,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "fetch",
-      "line": 66
+      "line": 75
     },
     {
       "app": "mesas-frontend",
@@ -976,7 +976,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "refreshSession",
-      "line": 61
+      "line": 70
     },
     {
       "app": "mesas-frontend",
@@ -997,6 +997,16 @@
       "pattern": "template-literal",
       "wrapper": "authGet",
       "line": 104
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/admin/client-errors/ClientErrorsPanel.tsx",
+      "method": "GET",
+      "endpoint": "/api/v1/admin/client-errors",
+      "confidence": "high",
+      "pattern": "literal",
+      "wrapper": "api.get",
+      "line": 33
     },
     {
       "app": "mesas-frontend",
@@ -1076,7 +1086,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.getDrafts",
-      "line": 128
+      "line": 156
     },
     {
       "app": "mesas-frontend",
@@ -1086,7 +1096,17 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.submitCorrection",
-      "line": 108
+      "line": 114
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/admin/components/ModeracaoSection.tsx",
+      "method": "GET",
+      "endpoint": "/api/v1/admin/discord/drafts/:param/duplicates",
+      "confidence": "high",
+      "pattern": "service-wrapper",
+      "wrapper": "discordSyncApi.listDuplicateCandidates",
+      "line": 89
     },
     {
       "app": "mesas-frontend",
@@ -1097,6 +1117,26 @@
       "pattern": "template-literal",
       "wrapper": "authPost",
       "line": 164
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/discord-sync/components/DiscordDraftReviewTable.tsx",
+      "method": "GET",
+      "endpoint": "/api/v1/admin/discord/drafts/duplicate-counts",
+      "confidence": "high",
+      "pattern": "service-wrapper",
+      "wrapper": "discordSyncApi.listDraftDuplicateCounts",
+      "line": 138
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/admin/components/ModeracaoSection.tsx",
+      "method": "PATCH",
+      "endpoint": "/api/v1/admin/discord/duplicate-candidates/:param",
+      "confidence": "high",
+      "pattern": "service-wrapper",
+      "wrapper": "discordSyncApi.resolveDuplicateCandidate",
+      "line": 90
     },
     {
       "app": "mesas-frontend",
@@ -1116,7 +1156,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.importJson",
-      "line": 128
+      "line": 211
     },
     {
       "app": "mesas-frontend",
@@ -1126,7 +1166,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.importFile",
-      "line": 111
+      "line": 196
     },
     {
       "app": "mesas-frontend",
@@ -1136,7 +1176,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.previewJson",
-      "line": 77
+      "line": 160
     },
     {
       "app": "mesas-frontend",
@@ -1146,7 +1186,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.previewFile",
-      "line": 162
+      "line": 246
     },
     {
       "app": "mesas-frontend",
@@ -1156,7 +1196,17 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "discordSyncApi.reparsePending",
-      "line": 35
+      "line": 36
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/discord-sync/hooks/useJsonImport.ts",
+      "method": "GET",
+      "endpoint": "/api/v1/admin/discord/import-json/runs/:param",
+      "confidence": "high",
+      "pattern": "service-wrapper",
+      "wrapper": "discordSyncApi.getImportRun",
+      "line": 93
     },
     {
       "app": "mesas-frontend",
@@ -1366,7 +1416,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "inboxApi.updateDraft",
-      "line": 75
+      "line": 77
     },
     {
       "app": "mesas-frontend",
@@ -1376,7 +1426,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "inboxApi.getDraft",
-      "line": 76
+      "line": 78
     },
     {
       "app": "mesas-frontend",
@@ -1386,7 +1436,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "inboxApi.registerCorrection",
-      "line": 77
+      "line": 79
     },
     {
       "app": "mesas-frontend",
@@ -1396,7 +1446,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "inboxApi.retryLearningFeedback",
-      "line": 83
+      "line": 85
     },
     {
       "app": "mesas-frontend",
@@ -1406,7 +1456,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "inboxApi.reparseDraft",
-      "line": 74
+      "line": 76
     },
     {
       "app": "mesas-frontend",
@@ -1416,7 +1466,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "inboxApi.restoreDraft",
-      "line": 84
+      "line": 86
     },
     {
       "app": "mesas-frontend",
@@ -1426,7 +1476,7 @@
       "confidence": "high",
       "pattern": "service-wrapper",
       "wrapper": "inboxApi.syncDraft",
-      "line": 73
+      "line": 75
     },
     {
       "app": "mesas-frontend",
@@ -1556,7 +1606,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authPatch",
-      "line": 52
+      "line": 103
     },
     {
       "app": "mesas-frontend",
@@ -1596,7 +1646,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authGet",
-      "line": 58
+      "line": 60
     },
     {
       "app": "mesas-frontend",
@@ -1606,7 +1656,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authPut",
-      "line": 84
+      "line": 86
     },
     {
       "app": "mesas-frontend",
@@ -1616,7 +1666,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authDelete",
-      "line": 401
+      "line": 402
     },
     {
       "app": "mesas-frontend",
@@ -1626,7 +1676,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authDelete",
-      "line": 498
+      "line": 497
     },
     {
       "app": "mesas-frontend",
@@ -1646,7 +1696,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authGet",
-      "line": 38
+      "line": 62
     },
     {
       "app": "mesas-frontend",
@@ -1656,7 +1706,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authPost",
-      "line": 45
+      "line": 90
     },
     {
       "app": "mesas-frontend",
@@ -1687,6 +1737,16 @@
       "pattern": "literal",
       "wrapper": "fetch",
       "line": 11
+    },
+    {
+      "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/lib/reportClientError.ts",
+      "method": "POST",
+      "endpoint": "/api/v1/client-errors",
+      "confidence": "high",
+      "pattern": "literal",
+      "wrapper": "fetch",
+      "line": 61
     },
     {
       "app": "mesas-frontend",
@@ -1736,7 +1796,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authGet",
-      "line": 263
+      "line": 262
     },
     {
       "app": "mesas-frontend",
@@ -1756,17 +1816,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authGet",
-      "line": 230
-    },
-    {
-      "app": "mesas-frontend",
-      "consumerFile": "apps/mesas/frontend/src/components/mestre/MestreContactForm.tsx",
-      "method": "POST",
-      "endpoint": "/api/v1/gm/perfis/:param/contact",
-      "confidence": "medium",
-      "pattern": "template-literal",
-      "wrapper": "fetch",
-      "line": 23
+      "line": 237
     },
     {
       "app": "mesas-frontend",
@@ -1776,7 +1826,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "fetch",
-      "line": 31
+      "line": 34
     },
     {
       "app": "mesas-frontend",
@@ -1806,7 +1856,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authPost",
-      "line": 69
+      "line": 68
     },
     {
       "app": "mesas-frontend",
@@ -1846,7 +1896,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "api.post",
-      "line": 226
+      "line": 223
     },
     {
       "app": "mesas-frontend",
@@ -1856,7 +1906,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authPut",
-      "line": 698
+      "line": 697
     },
     {
       "app": "mesas-frontend",
@@ -1886,7 +1936,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authGet",
-      "line": 286
+      "line": 285
     },
     {
       "app": "mesas-frontend",
@@ -1906,7 +1956,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authDelete",
-      "line": 401
+      "line": 402
     },
     {
       "app": "mesas-frontend",
@@ -1916,7 +1966,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authGet",
-      "line": 336
+      "line": 335
     },
     {
       "app": "mesas-frontend",
@@ -1926,7 +1976,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authDelete",
-      "line": 498
+      "line": 497
     },
     {
       "app": "mesas-frontend",
@@ -1936,7 +1986,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authPatch",
-      "line": 115
+      "line": 119
     },
     {
       "app": "mesas-frontend",
@@ -1946,7 +1996,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authPatch",
-      "line": 472
+      "line": 471
     },
     {
       "app": "mesas-frontend",
@@ -1966,7 +2016,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authPatch",
-      "line": 90
+      "line": 94
     },
     {
       "app": "mesas-frontend",
@@ -1976,7 +2026,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authPatch",
-      "line": 424
+      "line": 423
     },
     {
       "app": "mesas-frontend",
@@ -2006,7 +2056,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authGet",
-      "line": 31
+      "line": 39
     },
     {
       "app": "mesas-frontend",
@@ -2056,7 +2106,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authGet",
-      "line": 319
+      "line": 322
     },
     {
       "app": "mesas-frontend",
@@ -2066,7 +2116,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authPost",
-      "line": 371
+      "line": 374
     },
     {
       "app": "mesas-frontend",
@@ -2076,7 +2126,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authDelete",
-      "line": 414
+      "line": 417
     },
     {
       "app": "mesas-frontend",
@@ -2086,7 +2136,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authPatch",
-      "line": 439
+      "line": 442
     },
     {
       "app": "mesas-frontend",
@@ -2116,7 +2166,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "authPost",
-      "line": 324
+      "line": 328
     },
     {
       "app": "mesas-frontend",
@@ -2146,7 +2196,7 @@
       "confidence": "high",
       "pattern": "literal",
       "wrapper": "api.post",
-      "line": 276
+      "line": 269
     },
     {
       "app": "mesas-frontend",
@@ -2156,7 +2206,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "api.delete",
-      "line": 295
+      "line": 288
     },
     {
       "app": "mesas-frontend",
@@ -2296,7 +2346,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "authenticatedFetch",
-      "line": 570
+      "line": 601
     },
     {
       "app": "mesas-frontend",
@@ -2420,6 +2470,16 @@
     },
     {
       "app": "mesas-frontend",
+      "consumerFile": "apps/mesas/frontend/src/features/table/utils/contactTracking.ts",
+      "method": "POST",
+      "endpoint": "/api/v1/tables/:param/:param",
+      "confidence": "medium",
+      "pattern": "template-literal",
+      "wrapper": "fetch",
+      "line": 16
+    },
+    {
+      "app": "mesas-frontend",
       "consumerFile": "apps/mesas/frontend/src/components/TableCard.tsx",
       "method": "POST",
       "endpoint": "/api/v1/tables/:param/click",
@@ -2430,23 +2490,13 @@
     },
     {
       "app": "mesas-frontend",
-      "consumerFile": "apps/mesas/frontend/src/features/table/utils/uiHelpers.ts",
-      "method": "POST",
-      "endpoint": "/api/v1/tables/:param/click",
-      "confidence": "medium",
-      "pattern": "template-literal",
-      "wrapper": "fetch",
-      "line": 49
-    },
-    {
-      "app": "mesas-frontend",
       "consumerFile": "apps/mesas/frontend/src/hooks/useTracking.ts",
       "method": "POST",
       "endpoint": "/api/v1/tables/:param/click",
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "fetch",
-      "line": 15
+      "line": 16
     },
     {
       "app": "mesas-frontend",
@@ -2486,7 +2536,7 @@
       "confidence": "medium",
       "pattern": "template-literal",
       "wrapper": "fetch",
-      "line": 59
+      "line": 60
     },
     {
       "app": "mesas-frontend",

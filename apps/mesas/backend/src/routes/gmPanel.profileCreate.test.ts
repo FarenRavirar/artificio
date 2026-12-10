@@ -160,4 +160,36 @@ describe('POST /api/v1/gm/profile — cria perfil COM contact_methods (T4.0p2)',
     expect(res.body.error).toContain('JSON válido');
     expect(db.insertInto).not.toHaveBeenCalled();
   });
+
+  // Spec 106 R1/R2: sem slug/nickname no corpo, o backend deriva de
+  // profiles.display_name — nunca do e-mail (caso patorico027 / VOID).
+  it('sem slug nem nickname deriva de display_name e desvia de slug ocupado (void, void-2 → void-3)', async () => {
+    const selectChain = mockChain({
+      executeTakeFirst: vi.fn()
+        // e-mail presente de propósito: se a derivação voltar a ler `email`, o slug vira `patorico027`
+        .mockResolvedValueOnce({ username: null, email: 'patorico027@gmail.com' }) // users
+        .mockResolvedValueOnce({ display_name: 'VOID' }), // profiles
+      execute: vi.fn().mockResolvedValue([{ slug: 'void' }, { slug: 'void-2' }]), // já ocupados
+    });
+    const insertChain = mockInsertChain();
+    (db.selectFrom as Mock).mockReturnValue(selectChain);
+    (db.insertInto as Mock).mockReturnValue(insertChain);
+    (db.updateTable as Mock).mockReturnValue(mockChain({ execute: vi.fn().mockResolvedValue([]) }));
+
+    const res = await request(makeApp()).post('/api/v1/gm/profile').send({});
+
+    expect(res.status).toBe(201);
+    expect(insertChain.values).toHaveBeenCalledWith(
+      expect.objectContaining({ slug: 'void-3', nickname: 'VOID' }),
+    );
+  });
+
+  it('nickname de 1 caractere continua recusado com 400', async () => {
+    const res = await request(makeApp()).post('/api/v1/gm/profile').send({ nickname: 'x' });
+    expect(res.status).toBe(400);
+    // Spec 106 R8: a recusa grava `activity_log` (`*_rejected`), nunca `gm_profiles`.
+    const tabelas = (db.insertInto as Mock).mock.calls.map((c) => c[0]);
+    expect(tabelas).not.toContain('gm_profiles');
+    expect(tabelas).toEqual(['activity_log']);
+  });
 });

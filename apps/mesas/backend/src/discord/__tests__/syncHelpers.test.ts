@@ -1,5 +1,34 @@
-import { isValidTime, normalizeTime, extractContacts, validateDraftForSync, buildTableData, extractSchedules } from '../syncHelpers.js';
+import { isValidTime, normalizeTime, extractContacts, validateDraftForSync, buildTableData, buildTableDraftFields, extractSchedules } from '../syncHelpers.js';
 import type { ImportTableDraft, DiscordTableDraftTable } from '../types.js';
+
+// Achado de revisão: o caminho Discord persiste fora do zod; description/rules_notes precisam do mesmo sanitizador.
+describe('buildTableDraftFields — Markdown do usuário sanitizado (achado de revisão)', () => {
+  const draftWith = (table: Partial<DiscordTableDraftTable>) => ({ table: { title: 'Mesa', ...table } }) as unknown as ImportTableDraft;
+
+  it('sanitiza description e rules_notes com o mesmo sanitizador do schema de mesa', () => {
+    const fields = buildTableDraftFields(
+      draftWith({ description: 'Texto <img src=x onerror=alert(1)>', rules_notes: '<script>alert(1)</script>Regras' }),
+      null,
+      null,
+    );
+    expect(fields.description).toContain('Texto');
+    expect(fields.description).not.toMatch(/onerror|alert\(/i);
+    expect(fields.rules_notes).toContain('Regras');
+    expect(fields.rules_notes).not.toMatch(/script|alert\(/i);
+  });
+
+  it('branco e só espaço viram null em description e rules_notes', () => {
+    const fields = buildTableDraftFields(draftWith({ description: '  \n ', rules_notes: '   ' }), null, null);
+    expect(fields.description).toBeNull();
+    expect(fields.rules_notes).toBeNull();
+  });
+
+  it('ausente continua null', () => {
+    const fields = buildTableDraftFields(draftWith({}), null, null);
+    expect(fields.description).toBeNull();
+    expect(fields.rules_notes).toBeNull();
+  });
+});
 
 function makeDraftTable(overrides: Partial<DiscordTableDraftTable> = {}): DiscordTableDraftTable {
   return {
@@ -15,7 +44,6 @@ function makeDraftTable(overrides: Partial<DiscordTableDraftTable> = {}): Discor
     accepts_donations: false,
     suggested_donation_value: null,
     slots_total: 4,
-    slots_filled: 0,
     slots_open: 4,
     day_of_week: 'sabado',
     start_time: '19:00',
@@ -358,5 +386,20 @@ describe('validateDraftForSync — Fase G (host_discord_id conta como contato v�
     const missing = validateDraftForSync(draft);
 
     expect(missing).toContain('contact_url/contact_discord');
+  });
+});
+
+// Spec 106 T8.2: o UPDATE da ressincronização zera a coluna legada `slots_filled`. O INSERT usa
+// o DEFAULT 0, mas o UPDATE preservaria um valor antigo acima do novo `slots_total` e o CHECK
+// `slots_filled_valid` barraria o sync. Sem harness de banco para `syncDraftToTable`, o teste
+// prende a forma do `.set(...)`.
+describe('syncDraftToTable — UPDATE zera slots_filled legado', () => {
+  it('slots_filled: 0 vem depois do spread de buildTableDraftFields no UPDATE', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync(new URL('../syncHelpers.ts', import.meta.url), 'utf8');
+    const update = source.slice(source.indexOf(".updateTable('tables')"));
+    const spread = update.indexOf('...buildTableDraftFields(');
+    expect(spread).toBeGreaterThanOrEqual(0);
+    expect(update.indexOf('slots_filled: 0')).toBeGreaterThan(spread);
   });
 });

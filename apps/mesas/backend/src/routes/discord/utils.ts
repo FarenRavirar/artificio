@@ -1,12 +1,13 @@
 import { Router, Response, Request } from 'express';
 import { carregarMapeamentos, observarIdsDoAnuncio, registrarObservacoes } from '../../discord/roleMappings.js';
 import { z } from 'zod';
-import type { Selectable } from 'kysely';
+import { sql, type Selectable } from 'kysely';
 import { db } from '../../db/index.js';
 import type {
   DiscordRoleMapping,
   DiscordSourceChannelType,
   DiscordImportMessagesTable,
+  DiscordImportMessageStatus,
   NewDiscordImportRun,
 } from '../../db/types.js';
 import type { MatchEntry } from '../../discord/parseDiscordAnnouncement.js';
@@ -1022,15 +1023,29 @@ async function persistCoverUpload(
 // Achado CodeRabbit (PR #140): descarte de mesa paga e de contato não-explícito
 // repetiam a mesma sequência (mensagem->ignored, draft existente->rejected,
 // recordParseCase 'discard'). Extraído para não divergir entre os dois casos.
+/**
+ * Grava o status da mensagem só se ela ainda é a versão carregada para análise. Se a
+ * ingestão trocou hash ou reference no meio, o UPDATE não casa: a mensagem segue
+ * 'pending' (a ingestão marcou) e a próxima rodada a pega. Sem isso o 'pending' some.
+ */
+export async function setImportMessageStatus(
+  message: Selectable<DiscordImportMessagesTable>,
+  patch: { status: DiscordImportMessageStatus; parse_error: string | null },
+): Promise<void> {
+  await db.updateTable('discord_import_messages')
+    .set({ ...patch, updated_at: new Date() })
+    .where('id', '=', message.id)
+    .where('content_hash', '=', message.content_hash)
+    .where(sql<boolean>`reference IS NOT DISTINCT FROM ${message.reference ? JSON.stringify(message.reference) : null}::jsonb`)
+    .execute();
+}
+
 async function discardParsedMessage(
   message: Selectable<DiscordImportMessagesTable>,
   existing: { id: string; status: string } | undefined,
   parsed: ImportTableDraft,
 ): Promise<'discarded'> {
-  await db.updateTable('discord_import_messages')
-    .set({ status: 'ignored', parse_error: null, updated_at: new Date() })
-    .where('id', '=', message.id)
-    .execute();
+  await setImportMessageStatus(message, { status: 'ignored', parse_error: null });
   if (existing?.id) {
     await db.updateTable('discord_import_table_drafts')
       .set({ status: 'rejected', updated_at: new Date() })
@@ -1074,7 +1089,7 @@ export async function processDiscordMessageToDraft(
     .where('discord_message_id', '=', message.id)
     .executeTakeFirst();
 
-  if (await reconcileTerminalDraft(existing, message.id)) {
+  if (await reconcileTerminalDraft(existing, message)) {
     return 'reconciled';
   }
 
@@ -1086,10 +1101,7 @@ export async function processDiscordMessageToDraft(
       content_raw: String(message.content_raw ?? ''),
       embeds: parseJsonField(message.embeds),
     } as ImportRawMessage);
-    await db.updateTable('discord_import_messages')
-      .set({ status: 'ignored', parse_error: null, updated_at: new Date() })
-      .where('id', '=', message.id)
-      .execute();
+    await setImportMessageStatus(message, { status: 'ignored', parse_error: null });
     await recordParseCase({
       message,
       deterministicResult: null,
@@ -1131,10 +1143,7 @@ export async function processDiscordMessageToDraft(
     finalAction: parseActionFromNormalizedStatus(normalizedResult.status),
   });
 
-  await db.updateTable('discord_import_messages')
-    .set({ status: 'parsed', parse_error: null, updated_at: new Date() })
-    .where('id', '=', message.id)
-    .execute();
+  await setImportMessageStatus(message, { status: 'parsed', parse_error: null });
 
   await ensureSystemSuggestionForDraft(
     normalizedResult.draft,
@@ -1199,10 +1208,7 @@ export async function reparseOneMessage(
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : 'unknown error';
     try {
-      await db.updateTable('discord_import_messages')
-        .set({ status: 'error', parse_error: errorMessage, updated_at: new Date() })
-        .where('id', '=', message.id)
-        .execute();
+      await setImportMessageStatus(message, { status: 'error', parse_error: errorMessage });
     } catch (dbError: unknown) {
       console.error('[reparseOneMessage] DB update failed for message', message.id,
         dbError instanceof Error ? dbError.message : 'unknown db error');
@@ -1448,25 +1454,22 @@ export async function restoreDraft(draftId: string): Promise<{ status: number; b
  * - Caso contrário → retorna false (caller deve prosseguir com o fluxo normal)
  *
  * Uso:
- *   if (await reconcileTerminalDraft(existingDraft, message.id)) { continue; }
+ *   if (await reconcileTerminalDraft(existingDraft, message)) { continue; }
  *
  * Elimina a duplicação do mesmo padrão em parse-batch.ts e fetch.ts.
  */
 export async function reconcileTerminalDraft(
   existingDraft: { id: unknown; status: string } | undefined,
-  messageId: string,
+  message: Selectable<DiscordImportMessagesTable>,
 ): Promise<boolean> {
   if (existingDraft?.status !== 'synced' && existingDraft?.status !== 'rejected') {
     return false;
   }
-  await db.updateTable('discord_import_messages')
-    .set({
-      status: existingDraft.status === 'synced' ? 'synced' : 'ignored',
-      parse_error: null,
-      updated_at: new Date(),
-    })
-    .where('id', '=', messageId)
-    .execute();
+  // Mesma guarda de setImportMessageStatus: se a ingestão trocou o conteúdo no meio, a mensagem segue pending.
+  await setImportMessageStatus(message, {
+    status: existingDraft.status === 'synced' ? 'synced' : 'ignored',
+    parse_error: null,
+  });
   return true;
 }
 

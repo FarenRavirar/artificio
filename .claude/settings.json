@@ -1,7 +1,4 @@
 {
-  "enabledPlugins": {
-    "typescript-lsp@claude-plugins-official": false
-  },
   "permissions": {
     "allow": [
       "Bash(ssh faren docker ps:*)",
@@ -91,6 +88,16 @@
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/executor-padrao.js\""
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
@@ -101,6 +108,10 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/caveman-resposta-final.js\""
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/mostrar-entrega.js\""
           }
         ]
       }
@@ -143,6 +154,33 @@
         ]
       },
       {
+        "matcher": "Bash|PowerShell|Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/git-fora-de-subagente.js\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/sessao-principal-so-orquestra.js\""
+          }
+        ]
+      },
+      {
+        "matcher": "Grep|Glob|Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/delegar-ao-haiku.js\""
+          }
+        ]
+      },
+      {
         "matcher": "Edit|Write",
         "hooks": [
           {
@@ -150,7 +188,23 @@
             "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/deploy-contract-gate.js\""
           }
         ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/executor-padrao.js\""
+          }
+        ]
       }
     ]
+  },
+  "env": {
+    "PONYTAIL_DEFAULT_MODE": "ultra"
+  },
+  "enabledPlugins": {
+    "typescript-lsp@claude-plugins-official": false,
+    "agent-skills@addy-agent-skills": true
   }
 }

@@ -3402,7 +3402,6 @@ describe('Fase 6 (spec 096) — fixtures do §Gap 4', () => {
     );
     expect(draft?.table.slots_total).toBe(4);
     expect(draft?.table.slots_open).toBe(2);
-    expect(draft?.table.slots_filled).toBe(2);
   });
 
   it('F3-b: "Vagas: 5 (2 ocupadas)" extrai slots_total=5 e slots_open=3 (parêntese de ocupadas)', () => {
@@ -3619,5 +3618,39 @@ describe('Fase 6 (spec 096) — fixtures do §Gap 4', () => {
     );
     expect(draft?.table.system_id).toBeNull();
     expect(draft?.table.raw_system_hint).toBe('Xyz Nada a Ver');
+  });
+});
+
+describe('parseDiscordAnnouncement — valor do rótulo termina na linha (regressão Sistema)', () => {
+  it('rótulo com valor na mesma linha não engole o corpo da linha de baixo', () => {
+    const draft = parseDiscordAnnouncement(
+      makeMessage({ content_raw: 'Título: Mesa\nSistema: D&D 5e\nVenha jogar conosco uma história curta.\nVagas: 4' }), [],
+    );
+    expect(draft?.table.raw_system_hint).toBe('D&D 5e');
+    expect(draft?.table.system_name).toBe('D&D 5e');
+  });
+
+  it('valor na linha seguinte ao rótulo vazio continua sendo lido', () => {
+    const draft = parseDiscordAnnouncement(
+      makeMessage({ content_raw: 'Título: Mesa\nSistema:\nD&D 5e\nVagas: 4' }),
+      [],
+    );
+    expect(draft?.table.raw_system_hint).toBe('D&D 5e');
+  });
+
+  it('rótulo com negrito ("* __*Sistema:*__") lê o valor da linha de baixo', () => {
+    const draft = parseDiscordAnnouncement(
+      makeMessage({ content_raw: 'Título: Mesa\n* __*Sistema:*__\n➢ **D&D 5e**\n\nVagas: 4' }),
+      [],
+    );
+    expect(draft?.table.raw_system_hint).toBe('D&D 5e');
+  });
+
+  it('menção de cargo na mesma linha não vira valor de texto (rótulo de estilo)', () => {
+    const draft = parseDiscordAnnouncement(
+      makeMessage({ content_raw: 'Título: Mesa\n» Estilo: <@&1012065638598049921> <@&1012065638556119056>\nAventura, Terror.' }),
+      [],
+    );
+    expect(draft?.table.setting_styles).toEqual(['Aventura', 'Terror']);
   });
 });

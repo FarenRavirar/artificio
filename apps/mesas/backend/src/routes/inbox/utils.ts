@@ -26,6 +26,8 @@ export const patchDraftTableSchema = z.object({
   // 'to_define' espelha o sentinela do form manual (SessionRepeater.tsx) —
   // achado do mantenedor 2026-07-13, draft precisa aceitar dia "a definir".
   day_of_week: z.enum(['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo', 'to_define']).nullable().optional(),
+  // Texto de regras: string ou null. Número/objeto no PATCH vira 400 aqui, em vez de 500 no sync (sanitizador espera texto).
+  rules_notes: z.string().nullable().optional(),
 }).passthrough();
 
 export const patchNormalizedPayloadSchema = z.object({

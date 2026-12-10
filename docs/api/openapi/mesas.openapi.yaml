@@ -41,6 +41,35 @@ paths:
           description: Sem permissão
         "500":
           description: Erro interno
+  /api/v1/admin/client-errors:
+    get:
+      operationId: getapi_v1_admin_client_errors
+      summary: "Consulta api v1 admin client-errors"
+      x-artificio-owner: mesas
+      x-artificio-scope: admin
+      x-artificio-status: active
+      x-artificio-auth: admin
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Requisição inválida
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          description: Não autenticado
+        "403":
+          description: Sem permissão
+        "500":
+          description: Erro interno
   /api/v1/admin/dev-feedback:
     get:
       operationId: getapi_v1_admin_dev_feedback
@@ -894,6 +923,35 @@ paths:
           description: Sem permissão
         "500":
           description: Erro interno
+  /api/v1/admin/discord/drafts/duplicate-counts:
+    get:
+      operationId: getapi_v1_admin_discord_drafts_duplicate_counts
+      summary: "Consulta api v1 admin discord drafts duplicate-counts"
+      x-artificio-owner: mesas
+      x-artificio-scope: admin
+      x-artificio-status: active
+      x-artificio-auth: admin
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Requisição inválida
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          description: Não autenticado
+        "403":
+          description: Sem permissão
+        "500":
+          description: Erro interno
   /api/v1/admin/discord/drafts/rejected:
     delete:
       operationId: deleteapi_v1_admin_discord_drafts_rejected
@@ -1159,6 +1217,41 @@ paths:
             schema:
               type: object
               additionalProperties: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Requisição inválida
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          description: Não autenticado
+        "403":
+          description: Sem permissão
+        "500":
+          description: Erro interno
+  /api/v1/admin/discord/import-json/runs/{id}:
+    get:
+      operationId: getapi_v1_admin_discord_import_json_runs_id
+      summary: "Consulta api v1 admin discord import-json runs id"
+      x-artificio-owner: mesas
+      x-artificio-scope: admin
+      x-artificio-status: active
+      x-artificio-auth: admin
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
         "200":
           description: OK
@@ -3284,6 +3377,42 @@ paths:
           description: Sem permissão
         "500":
           description: Erro interno
+  /api/v1/client-errors:
+    post:
+      operationId: postapi_v1_client_errors
+      summary: "Cria ou executa api v1 client-errors"
+      x-artificio-owner: mesas
+      x-artificio-scope: public
+      x-artificio-status: active
+      x-artificio-auth: user
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Requisição inválida
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          description: Não autenticado
+        "403":
+          description: Sem permissão
+        "500":
+          description: Erro interno
   /api/v1/communication-platforms:
     get:
       operationId: getapi_v1_communication_platforms
@@ -4568,48 +4697,6 @@ paths:
           description: Sem permissão
         "500":
           description: Erro interno
-  /api/v1/gm/perfis/{slug}/contact:
-    post:
-      operationId: postapi_v1_gm_perfis_slug_contact
-      summary: "Cria ou executa api v1 gm perfis slug contact"
-      x-artificio-owner: mesas
-      x-artificio-scope: telemetry
-      x-artificio-status: active
-      x-artificio-auth: none
-      parameters:
-        - name: slug
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "400":
-          description: Requisição inválida
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "401":
-          description: Não autenticado
-        "403":
-          description: Sem permissão
-        "500":
-          description: Erro interno
   /api/v1/gm/perfis/{slug}/contact-click:
     post:
       operationId: postapi_v1_gm_perfis_slug_contact_click
@@ -5128,132 +5215,6 @@ paths:
           description: Sem permissão
         "500":
           description: Erro interno
-  /api/v1/gm/tables/{id}/click:
-    post:
-      operationId: postapi_v1_gm_tables_id_click
-      summary: "Cria ou executa api v1 gm tables id click"
-      x-artificio-owner: mesas
-      x-artificio-scope: telemetry
-      x-artificio-status: active
-      x-artificio-auth: none
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "400":
-          description: Requisição inválida
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "401":
-          description: Não autenticado
-        "403":
-          description: Sem permissão
-        "500":
-          description: Erro interno
-  /api/v1/gm/tables/{id}/contact:
-    post:
-      operationId: postapi_v1_gm_tables_id_contact
-      summary: "Cria ou executa api v1 gm tables id contact"
-      x-artificio-owner: mesas
-      x-artificio-scope: telemetry
-      x-artificio-status: active
-      x-artificio-auth: none
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "400":
-          description: Requisição inválida
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "401":
-          description: Não autenticado
-        "403":
-          description: Sem permissão
-        "500":
-          description: Erro interno
-  /api/v1/gm/tables/{id}/favorite:
-    post:
-      operationId: postapi_v1_gm_tables_id_favorite
-      summary: "Cria ou executa api v1 gm tables id favorite"
-      x-artificio-owner: mesas
-      x-artificio-scope: telemetry
-      x-artificio-status: active
-      x-artificio-auth: none
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "400":
-          description: Requisição inválida
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "401":
-          description: Não autenticado
-        "403":
-          description: Sem permissão
-        "500":
-          description: Erro interno
   /api/v1/gm/tables/{id}/status:
     patch:
       operationId: patchapi_v1_gm_tables_id_status
@@ -5264,48 +5225,6 @@ paths:
       x-artificio-auth: user
       parameters:
         - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "400":
-          description: Requisição inválida
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "401":
-          description: Não autenticado
-        "403":
-          description: Sem permissão
-        "500":
-          description: Erro interno
-  /api/v1/gm/tables/{slug}/view:
-    post:
-      operationId: postapi_v1_gm_tables_slug_view
-      summary: "Cria ou executa api v1 gm tables slug view"
-      x-artificio-owner: mesas
-      x-artificio-scope: telemetry
-      x-artificio-status: active
-      x-artificio-auth: none
-      parameters:
-        - name: slug
           in: path
           required: true
           schema:
@@ -5675,99 +5594,6 @@ paths:
             schema:
               type: object
               additionalProperties: true
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "400":
-          description: Requisição inválida
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "401":
-          description: Não autenticado
-        "403":
-          description: Sem permissão
-        "500":
-          description: Erro interno
-  /api/v1/profile/me/connect/discord:
-    delete:
-      operationId: deleteapi_v1_profile_me_connect_discord
-      summary: "Remove api v1 profile me connect discord"
-      x-artificio-owner: mesas
-      x-artificio-scope: self-service
-      x-artificio-status: active
-      x-artificio-auth: user
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "400":
-          description: Requisição inválida
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "401":
-          description: Não autenticado
-        "403":
-          description: Sem permissão
-        "500":
-          description: Erro interno
-    post:
-      operationId: postapi_v1_profile_me_connect_discord
-      summary: "Cria ou executa api v1 profile me connect discord"
-      x-artificio-owner: mesas
-      x-artificio-scope: self-service
-      x-artificio-status: active
-      x-artificio-auth: user
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "400":
-          description: Requisição inválida
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        "401":
-          description: Não autenticado
-        "403":
-          description: Sem permissão
-        "500":
-          description: Erro interno
-  /api/v1/profile/me/discord:
-    get:
-      operationId: getapi_v1_profile_me_discord
-      summary: "Consulta api v1 profile me discord"
-      x-artificio-owner: mesas
-      x-artificio-scope: self-service
-      x-artificio-status: active
-      x-artificio-auth: user
       responses:
         "200":
           description: OK
@@ -6613,6 +6439,48 @@ paths:
     post:
       operationId: postapi_v1_tables_slug_click
       summary: "Cria ou executa api v1 tables slug click"
+      x-artificio-owner: mesas
+      x-artificio-scope: telemetry
+      x-artificio-status: active
+      x-artificio-auth: none
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Requisição inválida
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          description: Não autenticado
+        "403":
+          description: Sem permissão
+        "500":
+          description: Erro interno
+  /api/v1/tables/{slug}/contact:
+    post:
+      operationId: postapi_v1_tables_slug_contact
+      summary: "Cria ou executa api v1 tables slug contact"
       x-artificio-owner: mesas
       x-artificio-scope: telemetry
       x-artificio-status: active

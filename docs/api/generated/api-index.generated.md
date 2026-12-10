@@ -4,7 +4,7 @@
 > Bundle machine-readable: `docs/api/generated/artificio-api.bundle.json`.
 > Não editar à mão. Regenerar com `pnpm api:bundle` (faz parte de `pnpm verify:api`).
 
-Total: **502 operações**.
+Total: **499 operações**.
 
 ## accounts (53)
 
@@ -259,11 +259,12 @@ Total: **502 operações**.
 | GET | `/grupo/{slug}` | public-page | none | active | — | Consulta grupo slug |
 | GET | `/healthz` | internal | none | active | — | Consulta healthz |
 
-## mesas (211)
+## mesas (208)
 
 | Método | Path | Scope | Auth | Status | Consumidores | Resumo |
 |--------|------|-------|------|--------|--------------|--------|
 | GET | `/api/v1/admin/activity` | admin | admin | active | — | Consulta api v1 admin activity |
+| GET | `/api/v1/admin/client-errors` | admin | admin | active | — | Consulta api v1 admin client-errors |
 | GET | `/api/v1/admin/dev-feedback` | admin | admin | active | — | Consulta api v1 admin dev-feedback |
 | DELETE | `/api/v1/admin/dev-feedback/{id}` | admin | admin | active | — | Remove api v1 admin dev-feedback id |
 | PATCH | `/api/v1/admin/dev-feedback/{id}` | admin | admin | active | — | Atualiza api v1 admin dev-feedback id |
@@ -288,6 +289,7 @@ Total: **502 operações**.
 | POST | `/api/v1/admin/discord/drafts/{id}/restore` | admin | admin | active | — | Cria ou executa api v1 admin discord drafts id restore |
 | POST | `/api/v1/admin/discord/drafts/{id}/sync` | admin | admin | active | — | Cria ou executa api v1 admin discord drafts id sync |
 | PATCH | `/api/v1/admin/discord/drafts/batch` | admin | admin | active | — | Atualiza api v1 admin discord drafts batch |
+| GET | `/api/v1/admin/discord/drafts/duplicate-counts` | admin | admin | active | — | Consulta api v1 admin discord drafts duplicate-counts |
 | DELETE | `/api/v1/admin/discord/drafts/rejected` | admin | admin | active | — | Apaga drafts descartados (status=rejected) |
 | PATCH | `/api/v1/admin/discord/duplicate-candidates/{id}` | admin | admin | active | — | Atualiza api v1 admin discord duplicate-candidates id |
 | POST | `/api/v1/admin/discord/fetch` | admin | admin | active | — | Cria ou executa api v1 admin discord fetch |
@@ -296,6 +298,7 @@ Total: **502 operações**.
 | POST | `/api/v1/admin/discord/import-json/preview` | admin | admin | active | — | Cria ou executa api v1 admin discord import-json preview |
 | POST | `/api/v1/admin/discord/import-json/preview/file` | admin | admin | active | — | Cria ou executa api v1 admin discord import-json preview file |
 | POST | `/api/v1/admin/discord/import-json/reparse` | admin | admin | active | — | Cria ou executa api v1 admin discord import-json reparse |
+| GET | `/api/v1/admin/discord/import-json/runs/{id}` | admin | admin | active | — | Consulta api v1 admin discord import-json runs id |
 | GET | `/api/v1/admin/discord/messages` | admin | admin | active | — | Consulta api v1 admin discord messages |
 | PATCH | `/api/v1/admin/discord/messages/{id}` | admin | admin | active | — | Atualiza api v1 admin discord messages id |
 | POST | `/api/v1/admin/discord/messages/{id}/diagnose-content` | admin | admin | active | — | Cria ou executa api v1 admin discord messages id diagnose-content |
@@ -356,6 +359,7 @@ Total: **502 operações**.
 | GET | `/api/v1/auth/google/callback` | external | none | active | — | Consulta api v1 auth google callback |
 | POST | `/api/v1/auth/logout` | self-service | user | active | — | Cria ou executa api v1 auth logout |
 | GET | `/api/v1/changelog` | public | none | active | — | Consulta api v1 changelog |
+| POST | `/api/v1/client-errors` | public | user | active | — | Cria ou executa api v1 client-errors |
 | GET | `/api/v1/communication-platforms` | public | user | active | — | Consulta api v1 communication-platforms |
 | GET | `/api/v1/communication-platforms/admin` | admin | admin | active | — | Consulta api v1 communication-platforms admin |
 | POST | `/api/v1/communication-platforms/admin` | admin | admin | active | — | Cria ou executa api v1 communication-platforms admin |
@@ -392,7 +396,6 @@ Total: **502 operações**.
 | GET | `/api/v1/gm/me` | public | user | active | — | Consulta api v1 gm me |
 | POST | `/api/v1/gm/parse-preview` | public | user | active | — | Cria ou executa api v1 gm parse-preview |
 | GET | `/api/v1/gm/perfis/{slug}` | public | user | active | — | Consulta api v1 gm perfis slug |
-| POST | `/api/v1/gm/perfis/{slug}/contact` | telemetry | none | active | — | Cria ou executa api v1 gm perfis slug contact |
 | POST | `/api/v1/gm/perfis/{slug}/contact-click` | public | user | active | — | Cria ou executa api v1 gm perfis slug contact-click |
 | GET | `/api/v1/gm/perfis/{slug}/insights` | public | user | active | — | Consulta api v1 gm perfis slug insights |
 | GET | `/api/v1/gm/perfis/{slug}/reviews` | public | user | active | — | Consulta api v1 gm perfis slug reviews |
@@ -407,11 +410,7 @@ Total: **502 operações**.
 | GET | `/api/v1/gm/tables/{id}` | public | user | active | — | Consulta api v1 gm tables id |
 | PUT | `/api/v1/gm/tables/{id}` | public | user | active | — | Substitui api v1 gm tables id |
 | PATCH | `/api/v1/gm/tables/{id}/archive` | public | user | active | — | Atualiza api v1 gm tables id archive |
-| POST | `/api/v1/gm/tables/{id}/click` | telemetry | none | active | — | Cria ou executa api v1 gm tables id click |
-| POST | `/api/v1/gm/tables/{id}/contact` | telemetry | none | active | — | Cria ou executa api v1 gm tables id contact |
-| POST | `/api/v1/gm/tables/{id}/favorite` | telemetry | none | active | — | Cria ou executa api v1 gm tables id favorite |
 | PATCH | `/api/v1/gm/tables/{id}/status` | public | user | active | — | Atualiza api v1 gm tables id status |
-| POST | `/api/v1/gm/tables/{slug}/view` | telemetry | none | active | — | Cria ou executa api v1 gm tables slug view |
 | GET | `/api/v1/health` | internal | none | active | — | Consulta api v1 health |
 | GET | `/api/v1/me` | public | user | active | — | Consulta api v1 me |
 | GET | `/api/v1/me/options` | public | user | active | — | Consulta api v1 me options |
@@ -423,9 +422,6 @@ Total: **502 operações**.
 | PATCH | `/api/v1/profile/links/reorder` | public | user | active | — | Atualiza api v1 profile links reorder |
 | GET | `/api/v1/profile/me` | public | user | active | — | Consulta api v1 profile me |
 | PATCH | `/api/v1/profile/me` | public | user | active | — | Atualiza api v1 profile me |
-| DELETE | `/api/v1/profile/me/connect/discord` | self-service | user | active | — | Remove api v1 profile me connect discord |
-| POST | `/api/v1/profile/me/connect/discord` | self-service | user | active | — | Cria ou executa api v1 profile me connect discord |
-| GET | `/api/v1/profile/me/discord` | self-service | user | active | — | Consulta api v1 profile me discord |
 | PATCH | `/api/v1/profile/me/gm` | public | user | active | — | Atualiza api v1 profile me gm |
 | POST | `/api/v1/profile/me/google-picture` | public | user | active | — | Cria ou executa api v1 profile me google-picture |
 | PATCH | `/api/v1/profile/me/player` | public | user | active | — | Atualiza api v1 profile me player |
@@ -451,6 +447,7 @@ Total: **502 operações**.
 | GET | `/api/v1/tables` | public | none | active | — | Consulta api v1 tables |
 | GET | `/api/v1/tables/{slug}` | public | none | active | — | Consulta api v1 tables slug |
 | POST | `/api/v1/tables/{slug}/click` | telemetry | none | active | — | Cria ou executa api v1 tables slug click |
+| POST | `/api/v1/tables/{slug}/contact` | telemetry | none | active | — | Cria ou executa api v1 tables slug contact |
 | GET | `/api/v1/tables/{slug}/favorite` | telemetry | none | active | — | Consulta api v1 tables slug favorite |
 | POST | `/api/v1/tables/{slug}/favorite` | telemetry | none | active | — | Cria ou executa api v1 tables slug favorite |
 | POST | `/api/v1/tables/{slug}/report` | public | user | active | — | Cria ou executa api v1 tables slug report |

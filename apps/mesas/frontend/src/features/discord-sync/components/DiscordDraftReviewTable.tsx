@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import toast from 'react-hot-toast';
 import { useConfirm } from '@artificio/ui';
@@ -27,6 +27,8 @@ interface Props {
   readonly purgeRejectedDrafts?: (origin: OriginFilter) => Promise<{ deleted: number }>;
   /** Aba travada em um status fixo (ex.: 'rejected' na aba Descartados). Fixa o filtro de status e esconde o seletor. */
   readonly lockedStatus?: DiscordImportDraftStatus;
+  /** Nome do admin logado, usado como mestre no sync de rascunhos do inbox. */
+  readonly adminName?: string;
 }
 
 const DRAFT_STATUS_LABELS: Record<DiscordImportDraftStatus, string> = {
@@ -89,7 +91,7 @@ function readString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null;
 }
 
-export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsProp, syncReadyAction, showSyncReady = true, onBeforeSync, updateDraftsBatch, purgeRejectedDrafts, lockedStatus }: Props) {
+export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsProp, syncReadyAction, showSyncReady = true, onBeforeSync, updateDraftsBatch, purgeRejectedDrafts, lockedStatus, adminName }: Props) {
   const { confirm } = useConfirm();
   const navigate = useNavigate();
   const draftApi = api ?? discordSyncApi;
@@ -100,6 +102,7 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
     !draft.discord_message_id && inboxApi ? inboxApi : draftApi;
   const [drafts, setDrafts] = useState<DiscordDraft[]>([]);
   const [duplicateCounts, setDuplicateCounts] = useState<Map<string, number>>(new Map());
+  const duplicateRefreshSeqRef = useRef(0);
   const [loading, setLoading] = useState(false);
   // Fase 5 (spec 093): aba travada em status fixo (ex.: 'rejected' na aba
   // Descartados) fixa o filtro e esconde o seletor — sem lockedStatus, o
@@ -112,6 +115,8 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
   // então não precisa mais filtrar visualmente aqui.
   const visibleDrafts = drafts;
   const [selectedDraft, setSelectedDraft] = useState<DiscordDraft | null>(null);
+  // Aba pedida ao abrir o preview pelo badge de duplicata; zera ao fechar.
+  const [previewInitialTab, setPreviewInitialTab] = useState<'duplicates' | undefined>(undefined);
   const [syncingAll, setSyncingAll] = useState(false);
   // Multi-seleção p/ ação em lote (rejeitar).
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -121,30 +126,45 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
   // duplo-clique em chamadas idempotentes não garantidas.
   const [restoringIds, setRestoringIds] = useState<Set<string>>(new Set());
 
+  // Só os badges de duplicata. Chamada após import/sync/reparse/edição (handleDraftUpdate), porque
+  // o scan no backend já commitou antes da resposta; a lista de rascunhos não é refeita.
+  const refreshDuplicateCounts = useCallback(async () => {
+    // Chamadas sobrepostas: só a mais recente aplica, para resposta velha não sobrescrever a nova.
+    const seq = ++duplicateRefreshSeqRef.current;
+    // Badge é enriquecimento: falha da rota nova nunca pode esconder a fila principal de rascunhos
+    // (Spec 077, rollout antes da migration em beta).
+    const [duplicateCandidates, draftPairCounts] = await Promise.all([
+      listTableDuplicateCandidates().catch(() => []),
+      discordSyncApi.listDraftDuplicateCounts().catch(() => []),
+    ]);
+    if (seq !== duplicateRefreshSeqRef.current) return;
+    const counts = new Map<string, number>();
+    for (const candidate of duplicateCandidates) {
+      if (candidate.status !== 'candidate' || !candidate.candidate_draft_id) continue;
+      counts.set(candidate.candidate_draft_id, (counts.get(candidate.candidate_draft_id) ?? 0) + 1);
+    }
+    for (const row of draftPairCounts) {
+      counts.set(row.draft_id, (counts.get(row.draft_id) ?? 0) + row.count);
+    }
+    setDuplicateCounts(counts);
+  }, []);
+
   const loadDrafts = useCallback(async () => {
     setLoading(true);
     setSelectedIds(new Set());
     try {
       const fetchFn = listDraftsProp ?? ((params) => discordSyncApi.getDrafts(params));
-      const [data, duplicateCandidates] = await Promise.all([
-        fetchFn({ status: statusFilter || undefined, limit: 100, origin: originFilter }),
-        // Badge é enriquecimento: falha da rota nova nunca pode esconder a fila
-        // principal de rascunhos (Spec 077, rollout antes da migration em beta).
-        listTableDuplicateCandidates().catch(() => []),
-      ]);
+      // Selos não seguram a fila: a lista renderiza assim que chega, e a contagem de duplicatas
+      // atualiza os badges depois (refreshDuplicateCounts não rejeita: cada fonte tem .catch).
+      void refreshDuplicateCounts();
+      const data = await fetchFn({ status: statusFilter || undefined, limit: 100, origin: originFilter });
       setDrafts(Array.isArray(data) ? data : []);
-      const counts = new Map<string, number>();
-      for (const candidate of duplicateCandidates) {
-        if (candidate.status !== 'candidate' || !candidate.candidate_draft_id) continue;
-        counts.set(candidate.candidate_draft_id, (counts.get(candidate.candidate_draft_id) ?? 0) + 1);
-      }
-      setDuplicateCounts(counts);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Erro ao carregar drafts.');
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, originFilter, listDraftsProp]);
+  }, [statusFilter, originFilter, listDraftsProp, refreshDuplicateCounts]);
 
   useEffect(() => {
     void (async () => { await loadDrafts(); })();
@@ -327,7 +347,9 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
   const handleDraftUpdate = useCallback((updated: DiscordDraft) => {
     setDrafts(prev => prev.map(d => (d.id === updated.id ? updated : d)));
     setSelectedDraft(prev => (prev ? updated : null));
-  }, []);
+    // Sync/reparse/edição do preview mudam o par de duplicatas: badge recarregado.
+    void refreshDuplicateCounts();
+  }, [refreshDuplicateCounts]);
 
   // T-F1-06: o backend agora garante (CHECK CONSTRAINT) que status='ready' implica
   // missing_fields=[]. A UI usa o mesmo gate para nunca prometer um sync que o
@@ -482,7 +504,7 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
                   type="button"
                   className="flex flex-1 min-w-0 items-center gap-3 text-left cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-400"
                   aria-label={`Abrir preview do rascunho ${title}`}
-                  onClick={() => setSelectedDraft(draft)}
+                  onClick={() => { setPreviewInitialTab(undefined); setSelectedDraft(draft); }}
                 >
                 <span className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-white/10 bg-white/5">
                   {coverUrl ? (
@@ -532,15 +554,19 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
                   <button
                     type="button"
                     onClick={() => {
-                      // Achado Codex (PR #171): esse badge conta via listTableDuplicateCandidates
-                      // (mesa ativa × draft), API/modelo diferente do que DuplicatesTab carrega
-                      // (listDuplicateCandidates(draftId), duplicata parser×parser) — abrir o
-                      // preview aqui mostrava "Nenhum candidato" ou dado errado. Navega pro
-                      // painel real que já lista e resolve esse tipo de candidato.
+                      // Achado Codex (PR #171): o badge conta mesa×draft e draft×draft; a aba
+                      // Duplicatas do preview lista os dois (mesa só leitura). Sem api de
+                      // duplicata (rascunho do inbox), cai no painel de mesas, como antes.
+                      const draftOps = resolveApi(draft);
+                      if (draftOps.listDuplicateCandidates && draftOps.resolveDuplicateCandidate) {
+                        setPreviewInitialTab('duplicates');
+                        setSelectedDraft(draft);
+                        return;
+                      }
                       navigate('/gestao/mesas/duplicatas');
                     }}
                     className="shrink-0 rounded-full bg-red-500/20 hover:bg-red-500/30 px-2 py-0.5 text-xs text-red-200 transition-colors"
-                    title="Este rascunho bate com mesa ativa existente — ver em Possíveis duplicatas"
+                    title="Este rascunho tem possíveis duplicatas — ver na aba Duplicatas"
                   >
                     possível duplicata ({duplicateCounts.get(draft.id)})
                   </button>
@@ -549,7 +575,7 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
                   <span className="flex shrink-0 items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setSelectedDraft(draft)}
+                      onClick={() => { setPreviewInitialTab(undefined); setSelectedDraft(draft); }}
                       className="px-2 py-1 bg-white/10 hover:bg-white/20 text-white text-xs rounded-md transition-colors"
                     >
                       Revisar
@@ -591,9 +617,16 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
         <DiscordDraftPreview
           draft={selectedDraft}
           onUpdate={handleDraftUpdate}
-          onClose={() => setSelectedDraft(null)}
+          onClose={() => {
+            setSelectedDraft(null);
+            setPreviewInitialTab(undefined);
+          }}
           api={resolveApi(selectedDraft)}
+          initialTab={previewInitialTab}
           onBeforeSync={onBeforeSync}
+          adminName={selectedDraft.discord_message_id ? undefined : adminName}
+          onDuplicateResolved={() => { void refreshDuplicateCounts(); }}
+          onOpenTableDuplicates={() => navigate('/gestao/mesas/duplicatas')}
         />
       )}
     </div>

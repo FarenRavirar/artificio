@@ -1,5 +1,6 @@
 import { ColumnType, Generated, Insertable, Selectable, Updateable } from 'kysely';
 import type { ChangelogEntry } from '@artificio/changelog';
+import type { ContactChannel } from '../utils/contactUrls.js';
 
 export type UserRole = 'visitor' | 'player' | 'gm' | 'admin';
 export type SystemNodeType = 'system' | 'edition' | 'variant';
@@ -500,9 +501,11 @@ export interface DevFeedbackTable {
   screenshot_public_id: string | null;
   merged_into: string | null;
   merged_sources: ColumnType<unknown[], string | undefined, string>;
+  // Migration 168 (spec 106): alerta de fila parada, um por report
+  stale_alerted_at: Date | null;
 }
 
-export type DevFeedback = Selectable<DevFeedbackTable>;
+export type DevFeedback =Selectable<DevFeedbackTable>;
 export type NewDevFeedback = Insertable<DevFeedbackTable>;
 export type DevFeedbackUpdate = Updateable<DevFeedbackTable>;
 
@@ -1192,6 +1195,15 @@ export interface DiscordImportRunsTable {
   messages_failed: Generated<number>;
   note: string | null;
   created_by: string | null;
+  // Migration 169: análise assíncrona da rodada (status + progresso)
+  status: Generated<'running' | 'done' | 'failed'>;
+  parse_total: Generated<number>;
+  parse_done: Generated<number>;
+  parse_discarded: Generated<number>;
+  parse_ignored: Generated<number>;
+  parse_errors: Generated<number>;
+  error_message: string | null;
+  updated_at: Generated<Date>;
 }
 
 export type DiscordImportRun = Selectable<DiscordImportRunsTable>;
@@ -1259,6 +1271,9 @@ export interface Database {
   table_metrics: TableMetricsTable;
   gm_profile_metrics: GmProfileMetricsTable;
   gm_profile_view_events: GmProfileViewEventsTable;
+  gm_profile_contact_events: GmProfileContactEventsTable; // Migration 167 (spec 105 M3)
+  gm_slug_redirects: GmSlugRedirectsTable; // Migration 168 (spec 106 R3)
+  client_errors: ClientErrorsTable; // Migration 168 (spec 106 R19)
   table_metric_events: TableMetricEventsTable;
   table_click_events: TableClickEventsTable; // Migration 007: A/B testing
 
@@ -1372,6 +1387,40 @@ export type GmProfileViewEvent = Selectable<GmProfileViewEventsTable>;
 export type NewGmProfileViewEvent = Insertable<GmProfileViewEventsTable>;
 export type GmProfileViewEventUpdate = Updateable<GmProfileViewEventsTable>;
 
+/** Clique em método de contato do perfil público do mestre. Sem IP e sem fingerprint. */
+export interface GmProfileContactEventsTable {
+  id: Generated<number>;
+  gm_profile_id: string;
+  channel: ContactChannel; // os 7 de CONTACT_CHANNELS (utils/contactUrls.ts)
+  clicked_at: Generated<Date>;
+}
+
+/** Slug antigo de mestre → perfil atual (spec 106 R3). Destino é sempre o slug corrente de `gm_id`. */
+export interface GmSlugRedirectsTable {
+  old_slug: string;
+  gm_id: string;
+  created_at: Generated<Date>;
+}
+
+/** Erro de cliente, um por `fingerprint` (spec 106 R19). Sem IP, header nem query string. */
+export interface ClientErrorsTable {
+  id: Generated<string>;
+  fingerprint: string;
+  first_seen: Generated<Date>;
+  last_seen: Generated<Date>;
+  occurrences: Generated<number>;
+  user_id: string | null;
+  route_pattern: Generated<string>;
+  path: Generated<string>;
+  message: Generated<string>;
+  stack: Generated<string>;
+  component_stack: Generated<string>;
+  user_agent: Generated<string>;
+  build: Generated<string>;
+}
+
+export type ClientError = Selectable<ClientErrorsTable>;
+
 // Migration 07: Eventos de métricas para anti-abuso
 export type TableMetricAction = 'view' | 'click' | 'contact' | 'favorite';
 
@@ -1379,7 +1428,7 @@ export interface TableMetricEventsTable {
   id: Generated<string>;
   table_id: string;
   action: TableMetricAction;
-  fingerprint_hash: string;
+  fingerprint_hash: string | null; // anulado após 48 h (migration_167, spec 105)
   created_at: Generated<Date>;
 }
 
@@ -1391,7 +1440,7 @@ export type TableMetricEventUpdate = Updateable<TableMetricEventsTable>;
 export interface TableClickEventsTable {
   id: Generated<string>;
   table_id: string;
-  variant: string | null; // 'with_metrics' ou 'without_metrics'
+  variant: string | null; // tipo de clique: 'refactored_v4' | 'cta_entrar' | 'link_vtt' (spec 105)
   clicked_at: Generated<Date>;
 }
 
