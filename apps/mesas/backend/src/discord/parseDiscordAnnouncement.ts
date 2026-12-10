@@ -2294,7 +2294,13 @@ function shouldStopLabelContinuation(line: string): boolean {
 // e só para em novo rótulo real ou fim do texto — necessário pra "Sinopse"/
 // "Descrição", que são naturalmente multi-parágrafo (linha vazia separa
 // parágrafo, não marca fim do campo).
-function collectLabelContinuation(lines: string[], startIdx: number, firstValue: string, multiParagraph = false): string[] {
+function collectLabelContinuation(lines: string[], startIdx: number, firstValue: string, multiParagraph = false, singleLine = false): string[] {
+  // singleLine (só rótulo de sistema): valor de texto na mesma linha termina nela ("Sistema: D&D 5e" + linha de
+  // baixo não é o sistema). Medido em prod: sem isso o corpo do anúncio virava system_name. Os demais rótulos
+  // mantêm a continuação de origin/dev: cortar título, cenário ou estilos sem revisão perde informação.
+  // Sem letra ou dígito (decoração, menção <@id>/<@&id>/<#id>) o comportamento antigo fica igual.
+  const firstText = (firstValue ?? '').replace(/<[@#][!&]?\d+>/g, '');
+  if (singleLine && /[\p{L}\p{N}]/u.test(firstText) && !multiParagraph) return [firstValue as string];
   const values: string[] = [];
   if (firstValue) values.push(firstValue);
 
@@ -2321,7 +2327,7 @@ function collectLabelContinuation(lines: string[], startIdx: number, firstValue:
 function extractLabelValue(
   text: string,
   labels: string[],
-  opts?: { keepParenthetical?: boolean; multiParagraph?: boolean },
+  opts?: { keepParenthetical?: boolean; multiParagraph?: boolean; singleLine?: boolean },
 ): string | null {
   const wanted = new Set(labels.map(normalizeLabelKey));
   const lines = text.split(/\r?\n/);
@@ -2341,7 +2347,7 @@ function extractLabelValue(
       continuationStart = i + 1;
     }
 
-    const values = collectLabelContinuation(lines, continuationStart, firstValue ?? '', opts?.multiParagraph);
+    const values = collectLabelContinuation(lines, continuationStart, firstValue ?? '', opts?.multiParagraph, opts?.singleLine);
 
     // keepParenthetical: o parêntese carrega o sinal de autoria ("(Sistema próprio
     // usando D&D...)") que o gate DEB-048-27 precisa. Matching/título usa o corte.
@@ -2982,7 +2988,7 @@ function getAnnouncementSystemHint(message: ImportRawMessage, labelAliasesSystem
   if (!body.trim()) return null;
   const explicitSystem = normalizeTitle(extractLabelValue(body, [
     'sistema', 'jogo', 'rpg', 'sistema de jogo', 'sistema utilizado', ...(labelAliasesSystem ?? []),
-  ], { keepParenthetical: true }));
+  ], { keepParenthetical: true, singleLine: true }));
   const threadParts = splitThreadName(threadName || body.split('\n')[0] || 'Mesa sem título');
   const hint = explicitSystem ?? threadParts.systemHint;
   return hint ? hint.split(/[\r\n]/)[0].trim() || null : null;
@@ -3117,7 +3123,7 @@ export function parseDiscordAnnouncement(
   );
   const explicitSystem = normalizeTitle(extractLabelValue(body, [
     'sistema', 'jogo', 'rpg', 'sistema de jogo', 'sistema utilizado', ...(labelAliases?.system_name ?? []),
-  ]));
+  ], { singleLine: true }));
   const systemHint = explicitSystem ?? threadParts.systemHint;
   const title = explicitTitle ?? threadParts.title;
 

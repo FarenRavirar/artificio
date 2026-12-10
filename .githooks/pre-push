@@ -1,2 +1,2 @@
 #!/bin/sh
-node scripts/api/pre-push-verify.mjs
+# verify:api deixou de ser obrigatório (decisão do mantenedor, 2026-12-09); roda sob demanda com pnpm verify:api.

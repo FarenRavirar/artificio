@@ -1,5 +1,34 @@
-import { isValidTime, normalizeTime, extractContacts, validateDraftForSync, buildTableData, extractSchedules } from '../syncHelpers.js';
+import { isValidTime, normalizeTime, extractContacts, validateDraftForSync, buildTableData, buildTableDraftFields, extractSchedules } from '../syncHelpers.js';
 import type { ImportTableDraft, DiscordTableDraftTable } from '../types.js';
+
+// Achado de revisão: o caminho Discord persiste fora do zod; description/rules_notes precisam do mesmo sanitizador.
+describe('buildTableDraftFields — Markdown do usuário sanitizado (achado de revisão)', () => {
+  const draftWith = (table: Partial<DiscordTableDraftTable>) => ({ table: { title: 'Mesa', ...table } }) as unknown as ImportTableDraft;
+
+  it('sanitiza description e rules_notes com o mesmo sanitizador do schema de mesa', () => {
+    const fields = buildTableDraftFields(
+      draftWith({ description: 'Texto <img src=x onerror=alert(1)>', rules_notes: '<script>alert(1)</script>Regras' }),
+      null,
+      null,
+    );
+    expect(fields.description).toContain('Texto');
+    expect(fields.description).not.toMatch(/onerror|alert\(/i);
+    expect(fields.rules_notes).toContain('Regras');
+    expect(fields.rules_notes).not.toMatch(/script|alert\(/i);
+  });
+
+  it('branco e só espaço viram null em description e rules_notes', () => {
+    const fields = buildTableDraftFields(draftWith({ description: '  \n ', rules_notes: '   ' }), null, null);
+    expect(fields.description).toBeNull();
+    expect(fields.rules_notes).toBeNull();
+  });
+
+  it('ausente continua null', () => {
+    const fields = buildTableDraftFields(draftWith({}), null, null);
+    expect(fields.description).toBeNull();
+    expect(fields.rules_notes).toBeNull();
+  });
+});
 
 function makeDraftTable(overrides: Partial<DiscordTableDraftTable> = {}): DiscordTableDraftTable {
   return {

@@ -52,7 +52,7 @@ Falha de processo descoberta: reportar e perguntar onde registrar. Nunca abrir o
 
 - `rtk rg "termo" apps packages -n` · `ast-grep -p "PADRAO" --lang ts` (estrutural)
 - `pnpm run lint|test|build` — default é o pacote afetado; CI cobre o repo.
-- `pnpm verify:api` — obrigatório ao mudar `apps/`, `packages/`, `scripts/api/`, `docs/api/openapi/`.
+- `pnpm verify:api` — opcional: regenera bundle e OpenAPI sob demanda; não é gate.
 - Rota de API: fonte é `docs/api/generated/artificio-api.bundle.json` + `api-index.generated.md`, nunca memória de chat. Detalhe: `docs/api/README.md`.
 - Não abrir arquivo grande sem justificar; procurar símbolo/rota/import antes de editar.
 
@@ -191,7 +191,7 @@ Fluxo: `<tipo>/<escopo>` → `dev`/beta → `main`/produção. Tipos: `feat/`, `
 - PR nova: ready for review (não draft), base `dev`. Se já existe em outra base, não retargetar sem pedido.
 - **Depois de abrir/atualizar a PR, o agente para.** Push + `gh pr create` são a mesma ação. Não acompanhar checks, não rodar `gh pr view`/`gh run watch`, sem polling — salvo pedido explícito.
 - Correção de commit é commit novo em cima, com push fast-forward — e **exige autorização nova**, como qualquer commit. Achado de bot ou de revisor não autoriza nada: ele diz o que corrigir, nunca que se pode commitar. O agente chega com a correção pronta na árvore, relata o veredicto medido de cada achado, e para. Vale igual quando o fix é óbvio, quando o achado é procedente e quando a PR é a mesma que ele acabou de autorizar.
-- Commit tocando `apps/`, `packages/`, `scripts/api/` ou `docs/api/openapi/`: rodar `pnpm verify:api` antes do `git add`.
+- Commit tocando `apps/`, `packages/`, `scripts/api/` ou `docs/api/openapi/`: `pnpm verify:api` — opcional: regenera bundle e OpenAPI sob demanda; não é gate.
 - Conteúdo do commit: todo o diff, salvo exclusão explícita dele. Separar por conta própria é inferência de escopo proibida.
 - Nunca `git checkout` entre `dev`/`main` durante deploy — usar `git fetch`/`rev-parse`/`log`.
 

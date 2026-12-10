@@ -1,6 +1,5 @@
 #!/bin/sh
 set -e
-node scripts/api/pre-commit-verify.mjs
 
 # Testes de integração contra Postgres real, SÓ quando o commit toca schema ou
 # código que monta SQL cru. Commit de frontend/doc/spec não paga o custo.

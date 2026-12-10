@@ -116,6 +116,130 @@ function message(): Selectable<DiscordImportMessagesTable> {
   };
 }
 
+// Corrida ingestão x análise (Codex P1): a ingestão troca o conteúdo DEPOIS que a análise
+// carregou a mensagem e ANTES de ela marcar o status. O fake abaixo avalia os `where` de
+// igualdade contra a linha "do banco"; o predicado de reference (expressão sql) não é
+// avaliado — reference é null nos dois lados aqui.
+describe('processDiscordMessageToDraft — ingestão concorrente', () => {
+  type Row = Record<string, unknown>;
+
+  function fakeMessageUpdate(store: Row) {
+    let patch: Row = {};
+    const preds: [string, unknown][] = [];
+    const chainObj = {
+      set: vi.fn((p: Row) => { patch = p; return chainObj; }),
+      where: vi.fn((...args: unknown[]) => {
+        if (args.length === 3) preds.push([args[0] as string, args[2]]);
+        return chainObj;
+      }),
+      execute: vi.fn(async () => {
+        if (preds.every(([col, val]) => store[col] === val)) Object.assign(store, patch);
+        return [];
+      }),
+    };
+    return chainObj;
+  }
+
+  function parsedDraft() {
+    return {
+      source: { guild_id: 'guild-1', channel_id: 'channel-1', message_id: '1441138618755448997' },
+      table: {
+        title: 'Mesa da corrida', system_name: 'D&D 5e', system_id: null, raw_system_hint: 'D&D 5e',
+        _system_source_hint: 'D&D 5e', type: 'campanha', modality: 'online', price_type: null,
+        price_value: null, slots_total: null, slots_open: null, day_of_week: null, start_time: null,
+        frequency: null, description: 'Mesa.', contact_discord: null, contact_url: null,
+        host_discord_id: null, cover_url: null, cover_url_source: null, cover_quality: null,
+        _slots_ambiguity: null, _price_ambiguity: null, _homebrew_suspect: null, _notes: [],
+      },
+      confidence: 0.8,
+      confidence_tier: 'alta',
+      missing_fields: [],
+    };
+  }
+
+  // Linha como ficou no banco depois do load (hash-1, pending) — a análise carrega esta cópia.
+  function storedRow(): Row {
+    return { ...message(), status: 'pending', content_hash: 'hash-1' } as unknown as Row;
+  }
+
+  beforeEach(() => {
+    delete process.env.MESAS_AI_AUTOMATION_MODE;
+    vi.clearAllMocks();
+    (normalizeDiscordTableDraft as Mock).mockImplementation((draft) => ({ draft, status: 'needs_review' }));
+    (db.selectFrom as Mock).mockReturnValue(chain({ executeTakeFirst: vi.fn().mockResolvedValue(undefined) }));
+    (db.insertInto as Mock).mockReturnValue(chain({ executeTakeFirstOrThrow: vi.fn().mockResolvedValue({ id: 'draft-uuid' }) }));
+    (uploadCoverForDraft as Mock).mockResolvedValue(null);
+    (updateDraftImageUploadState as Mock).mockResolvedValue(undefined);
+  });
+
+  it('ingestão troca o hash entre carregar e marcar: status segue pending e a 2ª rodada processa', async () => {
+    const store = storedRow();
+    const loaded = { ...store } as unknown as Selectable<DiscordImportMessagesTable>;
+    (db.updateTable as Mock).mockImplementation((table: string) =>
+      table === 'discord_import_messages' ? fakeMessageUpdate(store) : chain({ execute: vi.fn().mockResolvedValue(undefined) }));
+    // Ingestão chega durante o parse (depois do load, antes da marcação do status).
+    (parseDiscordAnnouncement as Mock).mockImplementationOnce(() => {
+      store.content_hash = 'hash-2';
+      store.status = 'pending';
+      return parsedDraft();
+    });
+
+    await expect(processDiscordMessageToDraft(loaded, [], undefined, 'admin-1')).resolves.toBe('parsed');
+    expect(store.status).toBe('pending');
+    expect(store.content_hash).toBe('hash-2');
+
+    // 2ª rodada: a mensagem está pending com o conteúdo novo, então é processada.
+    (parseDiscordAnnouncement as Mock).mockReturnValueOnce(parsedDraft());
+    const round2 = { ...store } as unknown as Selectable<DiscordImportMessagesTable>;
+    await expect(processDiscordMessageToDraft(round2, [], undefined, 'admin-1')).resolves.toBe('parsed');
+    expect(store.status).toBe('parsed');
+  });
+
+  it('sem ingestão concorrente: a marcação aplica normalmente (status parsed)', async () => {
+    const store = storedRow();
+    const loaded = { ...store } as unknown as Selectable<DiscordImportMessagesTable>;
+    (db.updateTable as Mock).mockImplementation((table: string) =>
+      table === 'discord_import_messages' ? fakeMessageUpdate(store) : chain({ execute: vi.fn().mockResolvedValue(undefined) }));
+    (parseDiscordAnnouncement as Mock).mockReturnValueOnce(parsedDraft());
+
+    await expect(processDiscordMessageToDraft(loaded, [], undefined, 'admin-1')).resolves.toBe('parsed');
+    expect(store.status).toBe('parsed');
+  });
+
+  // reconcileTerminalDraft roda antes do parse: a ingestão entra entre o load e a leitura do draft terminal.
+  it('reconcile de draft rejeitado com ingestão no meio: não grava ignored por cima do pending', async () => {
+    const store = storedRow();
+    const loaded = { ...store } as unknown as Selectable<DiscordImportMessagesTable>;
+    (db.updateTable as Mock).mockImplementation((table: string) =>
+      table === 'discord_import_messages' ? fakeMessageUpdate(store) : chain({ execute: vi.fn().mockResolvedValue(undefined) }));
+    (db.selectFrom as Mock).mockImplementation((table: string) => chain({
+      executeTakeFirst: vi.fn().mockImplementation(async () => {
+        if (table !== 'discord_import_table_drafts') return undefined;
+        store.content_hash = 'hash-2';
+        store.status = 'pending';
+        return { id: 'draft-1', status: 'rejected' };
+      }),
+    }));
+
+    await expect(processDiscordMessageToDraft(loaded, [], undefined, 'admin-1')).resolves.toBe('reconciled');
+    expect(store.status).toBe('pending');
+    expect(store.content_hash).toBe('hash-2');
+  });
+
+  it('reconcile de draft rejeitado sem ingestão: marca a mensagem como ignored', async () => {
+    const store = storedRow();
+    const loaded = { ...store } as unknown as Selectable<DiscordImportMessagesTable>;
+    (db.updateTable as Mock).mockImplementation((table: string) =>
+      table === 'discord_import_messages' ? fakeMessageUpdate(store) : chain({ execute: vi.fn().mockResolvedValue(undefined) }));
+    (db.selectFrom as Mock).mockImplementation((table: string) => chain({
+      executeTakeFirst: vi.fn().mockResolvedValue(table === 'discord_import_table_drafts' ? { id: 'draft-1', status: 'rejected' } : undefined),
+    }));
+
+    await expect(processDiscordMessageToDraft(loaded, [], undefined, 'admin-1')).resolves.toBe('reconciled');
+    expect(store.status).toBe('ignored');
+  });
+});
+
 describe('processDiscordMessageToDraft', () => {
   beforeEach(() => {
     process.env.MESAS_AI_AUTOMATION_MODE = 'suggest';

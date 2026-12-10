@@ -1,11 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import type { DuplicateCandidate, DuplicateCandidateDecision } from '../types';
+import { listTableDuplicateCandidates, type TableDuplicateCandidate } from '../../admin/api/tableDuplicatesApi';
+import { tableDuplicateStatusLabel } from '../../admin/utils/tableDuplicateStatus';
 
 interface DuplicatesTabProps {
   readonly draftId: string;
   readonly listDuplicateCandidates: (draftId: string) => Promise<DuplicateCandidate[]>;
   readonly resolveDuplicateCandidate: (candidateId: string, status: DuplicateCandidateDecision) => Promise<DuplicateCandidate>;
+  /** Avisa o pai após decisão registrada, para recarregar o badge de duplicatas da lista. */
+  readonly onResolved?: () => void;
+  /** Abre Possíveis duplicatas. O pai guarda alterações não salvas antes de navegar. */
+  readonly onOpenTableDuplicates?: () => void;
 }
 
 const matchKindLabel: Record<DuplicateCandidate['match_kind'], string> = {
@@ -28,17 +34,28 @@ function signalBadges(signals: Record<string, unknown>): string[] {
     ['same_channel', 'mesmo canal'],
     ['same_author', 'mesmo autor'],
     ['same_system_hint', 'mesmo sistema'],
+    ['same_title_and_gm', 'mesmo título e GM'],
   ];
   return labels.filter(([key]) => signals[key] === true).map(([, label]) => label);
 }
 
-export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplicateCandidate }: DuplicatesTabProps) {
+// Duas fontes: pares rascunho x rascunho/parser (decisão aqui) e pares com mesa (só leitura;
+// a decisão é tomada em /gestao/mesas/duplicatas, mesmo badge da lista de rascunhos).
+export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplicateCandidate, onResolved, onOpenTableDuplicates }: DuplicatesTabProps) {
   const [state, setState] = useState<{
     draftId: string;
     candidates: DuplicateCandidate[] | null;
     error: string | null;
   }>({ draftId, candidates: null, error: null });
+  // items null = busca de mesas em voo ou com erro; os dois estados são separados para o empty state.
+  const [tableState, setTableState] = useState<{
+    draftId: string;
+    items: TableDuplicateCandidate[] | null;
+    error: string | null;
+  }>({ draftId, items: null, error: null });
   const [resolvingId, setResolvingId] = useState<string | null>(null);
+  // Recarga pós-decisão: só a mais recente aplica, para resposta velha não restaurar botões de um par já decidido.
+  const reloadSeqRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -58,6 +75,24 @@ export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplica
     return () => { cancelled = true; };
   }, [draftId, listDuplicateCandidates]);
 
+  useEffect(() => {
+    let cancelled = false;
+    listTableDuplicateCandidates()
+      .then((data) => {
+        if (cancelled) return;
+        setTableState({ draftId, items: data.filter((c) => c.candidate_draft_id === draftId), error: null });
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setTableState({
+          draftId,
+          items: null,
+          error: err instanceof Error ? err.message : 'Erro ao buscar pares com mesa.',
+        });
+      });
+    return () => { cancelled = true; };
+  }, [draftId]);
+
   const handleResolve = async (candidateId: string, status: DuplicateCandidateDecision) => {
     setResolvingId(candidateId);
     try {
@@ -67,23 +102,71 @@ export function DuplicatesTab({ draftId, listDuplicateCandidates, resolveDuplica
         candidates: (prev.candidates ?? []).map((c) => (c.id === candidateId ? updated : c)),
       }));
       toast.success('Decisão registrada.');
+      onResolved?.();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Erro ao registrar decisão.');
+      setResolvingId((current) => (current === candidateId ? null : current));
+      return;
+    }
+    // Backend grava a decisão em todas as linhas do mesmo par de rascunhos: recarrega para irmãs não ficarem com botões.
+    const seq = ++reloadSeqRef.current;
+    try {
+      const fresh = await listDuplicateCandidates(draftId);
+      if (seq !== reloadSeqRef.current) return;
+      setState((prev) => (prev.draftId === draftId ? { ...prev, candidates: fresh, error: null } : prev));
+    } catch {
+      if (seq !== reloadSeqRef.current) return;
+      toast.error('Decisão registrada, mas a lista de candidatos não recarregou. Recarregue a página.');
     } finally {
-      setResolvingId(null);
+      setResolvingId((current) => (current === candidateId ? null : current));
     }
   };
 
-  const isLoading = state.draftId !== draftId || state.candidates === null && state.error === null;
-  if (isLoading) return <p className="text-white/50 text-sm">Buscando candidatos de duplicata...</p>;
-  if (state.error) return <p className="text-red-300 text-sm" role="alert">{state.error}</p>;
-  if (!state.candidates || state.candidates.length === 0) {
-    return <p className="text-white/50 text-sm">Nenhum candidato de duplicata encontrado para este draft.</p>;
-  }
+  const tableItems = tableState.draftId === draftId && tableState.items ? tableState.items : [];
+  const tableLoading = tableState.draftId !== draftId || (tableState.items === null && tableState.error === null);
+  const tableError = tableState.draftId === draftId ? tableState.error : null;
+  const candidates = state.draftId === draftId ? state.candidates : null;
+  const candidatesError = state.draftId === draftId ? state.error : null;
+  const candidatesLoading = state.draftId !== draftId || (state.candidates === null && state.error === null);
+  const tableSection = (
+    <>
+      {tableLoading && <p className="text-white/50 text-sm">Buscando pares com mesa...</p>}
+      {tableError && <p className="text-red-300 text-sm" role="alert">{tableError}</p>}
+      {tableItems.length > 0 && (
+        <div className="space-y-2">
+          {tableItems.map((candidate) => (
+            <div key={candidate.id} className="rounded-lg border border-white/10 bg-white/5 p-3">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="text-orange-300">{candidate.table_title}</span>
+                {candidate.table_status === 'draft' && <span className="rounded-full bg-cyan-500/20 px-2 py-0.5 text-xs text-cyan-200">não publicada</span>}
+                {candidate.table_archived_at && <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-white/60">arquivada</span>}
+                <span className="text-white/50 text-xs">score: {(candidate.score * 100).toFixed(0)}%</span>
+                <span className="text-white/50 text-xs">{tableDuplicateStatusLabel[candidate.status]}</span>
+              </div>
+              {candidate.status === 'candidate' && (
+                onOpenTableDuplicates
+                  ? <button type="button" className="mt-2 inline-block text-xs text-cyan-300 underline" onClick={onOpenTableDuplicates}>Decidir em Possíveis duplicatas</button>
+                  : <a className="mt-2 inline-block text-xs text-cyan-300 underline" href="/gestao/mesas/duplicatas">Decidir em Possíveis duplicatas</a>
+
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+
+  // Estado vazio só com as duas buscas concluídas com sucesso e sem resultado.
+  const showEmpty = !candidatesLoading && !candidatesError && !tableLoading && !tableError
+    && (candidates ?? []).length === 0 && tableItems.length === 0;
 
   return (
     <div className="space-y-3">
-      {state.candidates.map((candidate) => {
+      {tableSection}
+      {candidatesLoading && <p className="text-white/50 text-sm">Buscando candidatos de duplicata...</p>}
+      {candidatesError && <p className="text-red-300 text-sm" role="alert">{candidatesError}</p>}
+      {showEmpty && <p className="text-white/50 text-sm">Nenhum candidato de duplicata encontrado para este draft.</p>}
+      {(candidates ?? []).map((candidate) => {
         const badges = signalBadges(candidate.signals);
         const isPending = candidate.status === 'candidate';
         return (

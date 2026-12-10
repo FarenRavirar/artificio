@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db } from '../db/index.js';
 import type { DiscordParseShadowAction } from '../db/types.js';
+import type { ImportTableDraft } from './types.js';
 import { persistDuplicateCandidatesForCase } from './parseRetrieval.js';
 import { recordParseLayerShadowDecisions } from './parseEval.js';
 import { stripSeparatorLines } from './parseDiscordAnnouncement.js';
@@ -246,6 +247,46 @@ export async function recordParseCase(input: Parameters<typeof buildParseCaseCon
   }
 }
 
+/**
+ * Registra o caso de um rascunho gravado fora de processDiscordMessageToDraft (fetch, parse
+ * unitário, sync sem caso). O scan de duplicatas faz innerJoin a partir de discord_parse_cases:
+ * rascunho sem esta linha fica fora da comparação. Reparse grava linha nova com o mesmo
+ * draft_id; scan e candidatos usam a mais recente.
+ */
+export function recordDraftParseCase(input: Parameters<typeof recordParseCase>[0] & { draftId: string }): Promise<string | null> {
+  return recordParseCase(input);
+}
+
+// Caso de parse do rascunho (scan parte de discord_parse_cases). Só grava se não houver nenhum:
+// reparse já grava o seu. Devolve null se a gravação falhou.
+export async function ensureDraftParseCase(
+  draft: { id: string; status: string },
+  payload: ImportTableDraft,
+  messageRow: Record<string, unknown>,
+  messageFk: string,
+): Promise<string | null> {
+  const parseCase = await db
+    .selectFrom('discord_parse_cases')
+    .select(['id'])
+    .where('draft_id', '=', draft.id)
+    .orderBy('created_at', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  if (parseCase) return parseCase.id;
+  const isInbox = messageFk === 'import_message_id';
+  return recordDraftParseCase({
+    // messageRow é da tabela genérica config.messageTable; recordParseCase só lê campos de identificação e texto.
+    message: messageRow as unknown as Parameters<typeof recordDraftParseCase>[0]['message'],
+    draftId: draft.id,
+    // Inbox: o id da mensagem é de import_messages; sem zerar discord_message_id, ele iria para a coluna do Discord.
+    discordMessageId: isInbox ? null : undefined,
+    importMessageId: isInbox ? String(messageRow.id) : undefined,
+    deterministicResult: payload,
+    finalResult: payload,
+    finalAction: parseActionFromDraftStatus(draft.status),
+  });
+}
+
 async function findLatestParseCaseIdForDraft(draftId: string): Promise<string | null> {
   const row = await db
     .selectFrom('discord_parse_cases')
@@ -284,7 +325,11 @@ export async function recordParseFeedback(input: {
 
     const builder = db.insertInto('discord_parse_feedback');
     if (!builder || typeof (builder as { values?: unknown }).values !== 'function') return;
-    await builder.values(contract).execute();
+    await builder.values({
+      ...contract,
+      before_value: toJsonb(contract.before_value),
+      after_value: toJsonb(contract.after_value),
+    }).execute();
     await closeParseShadowOutcome(parseCaseId, input);
   } catch (error: unknown) {
     console.error('[recordParseFeedback]', error instanceof Error ? error.message : 'unknown error');
@@ -335,9 +380,14 @@ async function closeParseShadowOutcome(
     });
 }
 
-function buildShadowActualPayload(field: string | null | undefined, afterValue: unknown): unknown {
-  if (!field) return afterValue ?? null;
-  return { [field]: afterValue ?? null };
+function buildShadowActualPayload(field: string | null | undefined, afterValue: unknown): string | null {
+  return toJsonb(field ? { [field]: afterValue ?? null } : afterValue ?? null);
+}
+
+// Colunas JSONB: o driver só serializa objetos. String pura ('draft') não é JSON válido e o
+// INSERT/UPDATE falhava (22P02); o catch de cada chamador engolia o erro e o registro sumia.
+function toJsonb(value: unknown): string | null {
+  return value === null || value === undefined ? null : JSON.stringify(value);
 }
 
 export async function recordParseFeedbackForCorrections(input: {

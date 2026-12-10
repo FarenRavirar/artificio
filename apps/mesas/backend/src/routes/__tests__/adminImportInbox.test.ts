@@ -422,10 +422,17 @@ describe('syncImportDraftToTable table creation', () => {
       deleteFrom: vi.fn().mockReturnThis(),
       insertInto: vi.fn().mockReturnThis(),
       values: vi.fn().mockReturnThis(),
+      // Lock por mensagem e lookup refeito dentro da criação (sem mesa concorrente).
+      selectNoFrom: vi.fn().mockReturnValue({ execute: vi.fn().mockResolvedValue([]) }),
+      selectFrom: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnThis(),
+        where: vi.fn().mockReturnThis(),
+        executeTakeFirst: vi.fn().mockResolvedValue(undefined),
+      }),
     };
     mockDb.transaction.mockReturnValue({
-      execute: vi.fn().mockImplementation(async (fn: (trx: typeof mockTrx) => Promise<void>) => {
-        await fn(mockTrx);
+      execute: vi.fn().mockImplementation(async (fn: (trx: typeof mockTrx) => Promise<unknown>) => {
+        return await fn(mockTrx);
       }),
     });
 
