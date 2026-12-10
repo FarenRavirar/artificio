@@ -66,7 +66,7 @@
 |---|---|
 | Spec **041 — Shell unificado cross-app** (Header/Footer/Nav, busca/changelog/tema) | ✅ **EM PROD** (2026-06-21); 5 apps consumindo |
 | Spec **054 — Sidebar IA + roteamento aninhado /gestao** (mesas) | ✅ **ENCERRADA e em PROD** (2026-06-30) |
-| Spec **055 — API governance** (inventory/consumers/lint/check/diff/bundle/MCP) | ✅ **ENCERRADA** (2026-06-28); CI required check ativo |
+| Spec **055 — API governance** (inventory/consumers/lint/check/diff/bundle/MCP) | ✅ **ENCERRADA** (2026-06-28); job `api-governance` no CI informativo (não bloqueia merge; único required de `dev` é `lint + build + test`) |
 | Spec **056 — Moderação batch + logs** (mesas) | ✅ **ENCERRADA e em PROD** (2026-06-29) |
 | Design system marca real (cores/logo/footer/login) | ✅ CDX-311 / D040 |
 | Spec **auditoria visual cross-módulo** (dedicada, token-eficiente; gate antes de promover páginas) | ⬜ criar c/ `/new-spec`; base = `seo-usability-auditor` |

@@ -124,7 +124,7 @@ O repositório usa hooks nativos do Git em `.githooks/`. Após `pnpm install`, o
 git config core.hooksPath .githooks
 ```
 
-Não há mais gate local de API: nem `.githooks/pre-commit` nem `.githooks/pre-push` rodam `pnpm verify:api` (decisão do mantenedor, 2026-12-09). O comando segue disponível e é opcional: regenera o bundle e o OpenAPI sob demanda. A autoridade final continua sendo o job `api-governance` na PR.
+Não há mais gate local de API: nem `.githooks/pre-commit` nem `.githooks/pre-push` rodam `pnpm verify:api` (decisão do mantenedor, 2026-12-09). O comando segue disponível e é opcional: regenera o bundle e o OpenAPI sob demanda. O job `api-governance` do CI roda na PR como sinal informativo (`continue-on-error: true`) e não bloqueia merge; o único required check de `dev` é `lint + build + test`.
 
 ## Metadados OpenAPI (`x-artificio-*`)
 
