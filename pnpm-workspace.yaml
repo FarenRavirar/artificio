@@ -30,22 +30,34 @@ overrides:
   "nanoid@>=4.0.0 <5.0.9": ">=5.0.9"
   "uuid@<11.1.1": ">=11.1.1"
   "esbuild@<0.28.1": ">=0.28.1"
+  # Audit de 2026-12-11: GHSA-2756-j7rr-9464 (high, Zip Slip via prefixo irmão,
+  # escrita arbitrária de arquivo). Transitiva de `exceljs@4.4.0` (latest da lib),
+  # que declara `unzipper ^0.10.11`; o 0.10.14 instalado é o vulnerável. A
+  # faixa do pai não alcança o 0.12.x, então o override força a versão. Medido:
+  # `exceljs` só usa `unzip.Parse({ forceStream: true })`, e o 0.12.4 mantém essa
+  # API (`lib/parse.js`). A cadeia `fstream>rimraf>glob` (glob moderate) também sai,
+  # porque o 0.12 não depende de `fstream`. Teto `<0.13` mantém a minor que foi testada.
+  "unzipper@<0.12.4": ">=0.12.4 <0.13"
+  # Audit de 2026-12-11: GHSA-4x64-245j-54h4 (moderate, CSS injection por delimitadores
+  # estruturais em seletor). Cadeia `astro > svgo > css-select@6 > css-what@7` (links
+  # e site). Não há correção sem override: `svgo@4.1.0` é o latest e depende de
+  # `css-select ^6`, que pede `css-what ^7`. Medido: os símbolos que `css-select@6`
+  # usa existem no css-what 8.1.0: `SelectorType` tem os mesmos 11 valores do 7.0.0
+  # (medido por diff), e `parse`/`isTraversal` estão exportados. A correção do
+  # advisory está no 8.1.0. O build do links confirma o pipeline do svgo.
+  # Teto `<9` mantém a major testada.
+  "css-what@<8.1.0": ">=8.1.0 <9"
+  # Audit de 2026-12-11: GHSA-c6wh-w8c3-cv3g (moderate, `ignore` absoluto contornado
+  # com chaves no `cwd`). A única `glob` do lock era 7.2.3, usada só por
+  # `archiver-utils` (2.x e 3.x) via `glob.sync`, por sua vez de `exceljs`. A
+  # correção é só 14.0.6+. Medido: `archiver-utils.file.expand` (que chama
+  # `glob.sync`) devolve 60 arquivos com glob 14.0.9, e os 56 testes do
+  # glossario-backend passam, incluindo o roundtrip xlsx. Teto `<15` mantém a major
+  # testada.
+  "glob@<14.0.6": ">=14.0.6 <15"
   # Snyk SNYK-JS-POSTCSS-18313038 (CWE-22, CVSS 8.7): directory traversal.
   # Chega como transitiva do Tailwind e do sanitize-html (spec 089 T6B.2).
   "postcss@<8.5.18": ">=8.5.18"
-  # Snyk SNYK-JS-LINKIFYIT-17901217 / CVE-2026-59887 (CWE-407, CVSS 8.7): ReDoS
-  # no validador `mailto:`. Transitiva de markdown-it, usado no editor do mesas.
-  #
-  # O teto `<6` NÃO deixa o CVE aberto — a correção é o 5.0.2, que é o que fica
-  # instalado. Ele impede um major que nenhum consumidor suporta: `markdown-it`
-  # em sua versão MAIS RECENTE (14.3.0, verificado em 2026-07-28) ainda declara
-  # `linkify-it: ^5.0.2`, e não existe release dele compatível com o 6.x.
-  # A quebra é de forma da export — v5 devolve o construtor no `require`, v6
-  # devolve objeto com named export — e forçar o 6 derruba o MarkdownEditor com
-  # `TypeError: LinkifyIt is not a constructor`, junto com as 6 telas do mesas
-  # que dependem dele (medido ao subir sem o teto).
-  # Quando markdown-it passar a aceitar `^6`, este teto sai.
-  "linkify-it@<5.0.2": ">=5.0.2 <6"
   # Snyk SNYK-JS-NANOID-18506897 / CVE-2026-67213 (CWE-835, CVSS 8.2): loop
   # infinito em `customRandom` quando `size` é 0 — a thread trava.
   #

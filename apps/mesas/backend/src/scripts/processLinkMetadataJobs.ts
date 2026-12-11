@@ -1,6 +1,6 @@
 import { db } from '../db/index.js';
 import { sql } from 'kysely';
-import he from 'he';
+import { decode } from 'he';
 import { pathToFileURL } from 'node:url';
 
 // Mocks simples de timeout nativo usando AbortController
@@ -43,8 +43,8 @@ async function fetchOgMetadata(url: string) {
     }
 
     return {
-      title: titleMatch ? he.decode(titleMatch[1]) : null,
-      description: descMatch ? he.decode(descMatch[1]) : null,
+      title: titleMatch ? decode(titleMatch[1]) : null,
+      description: descMatch ? decode(descMatch[1]) : null,
       thumbnail_url: thumbnailUrl,
     };
   } finally {
