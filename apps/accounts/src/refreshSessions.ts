@@ -16,6 +16,16 @@ export const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // explícita para corrida, e fora dela o reuso segue derrubando tudo.
 // 10 s é escolha de projeto, não medida: cobre a diferença entre dois mounts na
 // mesma página. Se medição em produção mostrar corrida acima disso, ajustar aqui.
+//
+// Trade-off aceito pelo mantenedor (PR #388, Codex P1 em app.ts, "Permita recuperar a
+// sessão quando a resposta da rotação se perder"): se a resposta com os cookies novos
+// se perder depois do commit, o navegador fica com o refresh antigo. Dentro da janela
+// o servidor responde 200 sem cookies e a sessão segue. Depois dos 10 s, o mesmo
+// refresh é tratado como reuso: as sessões do usuário são revogadas e ele precisa
+// logar de novo. Aceito para manter a detecção de reuso intacta (padrão Auth0: a
+// janela de leeway não estende a validade de uma cópia roubada). Reemitir o cookie do
+// sucessor dentro da janela foi descartado: daria sessão a quem tivesse o refresh
+// antigo durante os 10 s.
 export const REUSE_WINDOW_MS = 10_000;
 
 /** Cria uma sessão de refresh ativa e devolve o `jti` a ser assinado no token. */
@@ -89,7 +99,7 @@ export async function claimRefreshSession(
     .select(["user_id", "revoked_at", "replaced_by"])
     .where("jti", "=", jti)
     .executeTakeFirst();
-  if (!row || row.user_id !== userId || row.revoked_at === null) return "invalid";
+  if (row?.user_id !== userId || row.revoked_at === null) return "invalid";
 
   const dentroDaJanela = now - row.revoked_at.getTime() <= REUSE_WINDOW_MS;
   if (row.replaced_by !== null && dentroDaJanela) return "benign";
