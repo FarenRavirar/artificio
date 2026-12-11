@@ -6,7 +6,7 @@
 
 const rateLimiterWaitMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('../scraperRateLimiter', () => ({
-  ScraperRateLimiter: vi.fn().mockImplementation(() => ({ wait: rateLimiterWaitMock })),
+  ScraperRateLimiter: vi.fn().mockImplementation(function () { return { wait: rateLimiterWaitMock }; }),
 }));
 
 const fetchSimpleMock = vi.hoisted(() => vi.fn());
@@ -17,12 +17,12 @@ vi.mock('./httpFetch', () => ({
 
 const patchrightFetchMock = vi.hoisted(() => vi.fn());
 vi.mock('../headlessEngine/patchrightClient', () => ({
-  PatchrightEngine: vi.fn().mockImplementation(() => ({ fetchRendered: patchrightFetchMock })),
+  PatchrightEngine: vi.fn().mockImplementation(function () { return { fetchRendered: patchrightFetchMock }; }),
 }));
 
 const camoufoxFetchMock = vi.hoisted(() => vi.fn());
 vi.mock('../headlessEngine/camoufoxClient', () => ({
-  CamoufoxEngine: vi.fn().mockImplementation(() => ({ fetchRendered: camoufoxFetchMock })),
+  CamoufoxEngine: vi.fn().mockImplementation(function () { return { fetchRendered: camoufoxFetchMock }; }),
 }));
 
 import { ItchIoScraper } from './itchIoScraper';
