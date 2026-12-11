@@ -1,3 +1,4 @@
+import { mockDependenciasDeScraper } from './scraperMocks';
 // T3.3 (spec 084) — cenário real confirmado nesta implementação: Modo 1
 // (fetch) e Modo 2a (patchright) ambos retornam 403 com Cf-Mitigated:
 // challenge contra DriveThruRPG (testado via fetch/patchright reais). Modo
@@ -6,27 +7,19 @@
 // parser pronto" — os 2 casos reais possíveis hoje.
 
 const rateLimiterWaitMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('../scraperRateLimiter', () => ({
-  ScraperRateLimiter: vi.fn().mockImplementation(() => ({ wait: rateLimiterWaitMock })),
-}));
-
 const fetchSimpleMock = vi.hoisted(() => vi.fn());
-vi.mock('./httpFetch', () => ({
-  fetchSimple: fetchSimpleMock,
-  looksBlocked: (result: { status: number }) => result.status === 403 || result.status === 429,
-}));
-
 const patchrightFetchMock = vi.hoisted(() => vi.fn());
-vi.mock('../headlessEngine/patchrightClient', () => ({
-  PatchrightEngine: vi.fn().mockImplementation(() => ({ fetchRendered: patchrightFetchMock })),
-}));
-
 const camoufoxFetchMock = vi.hoisted(() => vi.fn());
-vi.mock('../headlessEngine/camoufoxClient', () => ({
-  CamoufoxEngine: vi.fn().mockImplementation(() => ({ fetchRendered: camoufoxFetchMock })),
-}));
+mockDependenciasDeScraper({ rateLimiterWaitMock, fetchSimpleMock, patchrightFetchMock, camoufoxFetchMock });
 
-import { DriveThruRpgScraper } from './driveThruRpgScraper';
+let DriveThruRpgScraper: typeof import('./driveThruRpgScraper').DriveThruRpgScraper;
+
+beforeAll(async () => {
+  ({ DriveThruRpgScraper } = await import('./driveThruRpgScraper'));
+});
+// Import dinâmico no beforeAll: roda depois de registrar os mocks acima.
+type DriveThruRpgScraper = import('./driveThruRpgScraper').DriveThruRpgScraper;
+
 
 async function collectOrThrow(adapter: DriveThruRpgScraper): Promise<{ items: unknown[]; error: Error | null }> {
   const items: unknown[] = [];

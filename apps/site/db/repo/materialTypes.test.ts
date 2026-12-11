@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 
@@ -9,10 +9,28 @@ vi.mock('../connection.js', () => ({
 
 import { normalizeMaterialTypeWrite, slugifyMaterialType, updateMaterialType } from './materialTypes';
 
+const MIGRATION_SQL = readFileSync(new URL('../migrations/015_catalog_material_types.sql', import.meta.url), 'utf8');
+
 // `dbQueryMock` é criado uma vez por arquivo, então `mock.calls[0]` sem reset
 // devolveria a chamada do PRIMEIRO teste que gravou, não a do teste corrente.
 beforeEach(() => {
   dbQueryMock.mockReset();
+});
+
+// Uma instância de PGlite por arquivo. Cada `new PGlite()` custa ~1,6–2,2 s de
+// init WASM (medido); uma por teste estourava o timeout de 15 s sob a carga da
+// rodada completa. Os testes que gravam rodam dentro de transação e fazem
+// ROLLBACK, então um teste não enxerga a mutação do outro (os dois mutam a
+// mesma linha `aventura`).
+let db: PGlite;
+
+beforeAll(async () => {
+  db = new PGlite();
+  await db.exec(MIGRATION_SQL);
+});
+
+afterAll(async () => {
+  await db.close();
 });
 
 describe('material type vocabulary', () => {
@@ -111,11 +129,16 @@ describe('add_aliases — acréscimo atômico', () => {
     expect(sql).not.toContain('jsonb_array_elements');
   });
 
-  it('SQL real: dois acréscimos concorrentes preservam AMBOS os aliases', async () => {
-    const db = new PGlite();
-    try {
-      await db.exec(readFileSync(new URL('../migrations/015_catalog_material_types.sql', import.meta.url), 'utf8'));
+  describe('SQL real', () => {
+    beforeEach(async () => {
+      await db.exec('BEGIN');
+    });
 
+    afterEach(async () => {
+      await db.exec('ROLLBACK');
+    });
+
+    it('dois acréscimos concorrentes preservam AMBOS os aliases', async () => {
       const addAlias = `UPDATE catalog_material_types SET aliases=(
         SELECT COALESCE(jsonb_agg(DISTINCT value), '[]'::jsonb)
         FROM jsonb_array_elements(aliases || $1::jsonb)
@@ -130,16 +153,9 @@ describe('add_aliases — acréscimo atômico', () => {
         "SELECT aliases FROM catalog_material_types WHERE slug='aventura'",
       );
       expect([...result.rows[0]!.aliases].sort()).toEqual(['adventure', 'aventuras', 'cenario-solo', 'modulo']);
-    } finally {
-      await db.close();
-    }
-  }, 15_000);
+    });
 
-  it('SQL real: alias repetido não duplica', async () => {
-    const db = new PGlite();
-    try {
-      await db.exec(readFileSync(new URL('../migrations/015_catalog_material_types.sql', import.meta.url), 'utf8'));
-
+    it('alias repetido não duplica', async () => {
       const addAlias = `UPDATE catalog_material_types SET aliases=(
         SELECT COALESCE(jsonb_agg(DISTINCT value), '[]'::jsonb)
         FROM jsonb_array_elements(aliases || $1::jsonb)
@@ -151,30 +167,30 @@ describe('add_aliases — acréscimo atômico', () => {
         "SELECT aliases FROM catalog_material_types WHERE slug='aventura'",
       );
       expect([...result.rows[0]!.aliases].sort()).toEqual(['adventure', 'aventuras']);
-    } finally {
-      await db.close();
-    }
-  }, 15_000);
+    });
+  });
 });
 
 describe('015_catalog_material_types.sql', () => {
-  it('executa duas vezes e mantém seed canônico', async () => {
-    const db = new PGlite();
-    try {
-      const sql = readFileSync(new URL('../migrations/015_catalog_material_types.sql', import.meta.url), 'utf8');
-      await db.exec(sql);
-      await db.exec(sql);
+  beforeEach(async () => {
+    await db.exec('BEGIN');
+  });
 
-      const result = await db.query<{ id: string; slug: string; name: string }>(
-        'SELECT id::text AS id, slug, name FROM catalog_material_types',
-      );
-      expect(result.rows).toEqual([{
-        id: 'b071ab5e-2d16-4c58-8f0e-086000000001',
-        slug: 'aventura',
-        name: 'Aventura',
-      }]);
-    } finally {
-      await db.close();
-    }
-  }, 15_000);
+  afterEach(async () => {
+    await db.exec('ROLLBACK');
+  });
+
+  it('executa duas vezes e mantém seed canônico', async () => {
+    await db.exec(MIGRATION_SQL);
+    await db.exec(MIGRATION_SQL);
+
+    const result = await db.query<{ id: string; slug: string; name: string }>(
+      'SELECT id::text AS id, slug, name FROM catalog_material_types',
+    );
+    expect(result.rows).toEqual([{
+      id: 'b071ab5e-2d16-4c58-8f0e-086000000001',
+      slug: 'aventura',
+      name: 'Aventura',
+    }]);
+  });
 });

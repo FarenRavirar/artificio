@@ -164,6 +164,15 @@
         ]
       },
       {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/bloquear-commit-com-subagente.js\""
+          }
+        ]
+      },
+      {
         "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit",
         "hooks": [
           {

@@ -53,3 +53,4 @@ modelo gasta raciocínio decidindo qual vence antes de agir.
 - **`ast-grep`** — busca estrutural (`ast-grep -p "PADRAO" --lang ts`). O hook do `rtk`
   o reescreve para `rtk ast-grep` (medido em rtk 1.1.0); digitar cru funciona igual.
 - **Ferramentas de navegação:** LSP para diagnóstico semântico vem antes de busca textual (`AGENTS.md` §Ordem de uso).
+- **Onde editar (decisão do mantenedor, 2026-12-10):** na árvore principal `C:\projetos\artificio`, uma tarefa por vez, branch nova de `origin/dev` ali. Sem worktree por tarefa: ele e os agentes normalmente não trabalham em mais de uma ao mesmo tempo, e o diff do VS Code só mostra a pasta aberta. Worktree só com pedido nominal dele (`git worktree add|move|remove` continua exigindo aprovação, AGENTS.md §Autorização). Antes de trocar de branch: `git status` limpo e nenhum outro agente dele ativo na árvore.
