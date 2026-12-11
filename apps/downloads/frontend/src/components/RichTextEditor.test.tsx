@@ -28,12 +28,19 @@ describe('RichTextEditor', () => {
 
     const editor = await screen.findByRole('textbox', { name: 'Descrição rica' });
     await user.click(editor);
-    await user.click(screen.getByRole('button', { name: 'Negrito' }));
-    // Medido: com `user.type(editor, …)` o negrito se perdia sob carga (recebido
-    // `<p>forte</p>`, 2 de 2 rodadas concorrentes); `user.type` clica no editor antes
-    // de digitar. Com `keyboard`, que digita no elemento já focado pelo `focus()`
-    // do comando, 2 de 2 passam sob a mesma carga.
     await user.keyboard('forte');
+    // Seleciona a palavra digitada e aplica o negrito à seleção. Não depende da marca
+    // armazenada para a próxima tecla: o toggle com cursor vazio ficava à mercê de um
+    // sync assíncrono da seleção do ProseMirror (jsdom), que ora zerava a marca antes
+    // da primeira letra (CI: recebido <p><strong>orte</strong></p>) ora depois.
+    const texto = editor.querySelector('p')!.firstChild!;
+    const intervalo = document.createRange();
+    intervalo.setStart(texto, 0);
+    intervalo.setEnd(texto, 5);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(intervalo);
+    document.dispatchEvent(new Event('selectionchange'));
+    await user.click(screen.getByRole('button', { name: 'Negrito' }));
 
     await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(expect.stringContaining('<strong>forte</strong>')));
   });
