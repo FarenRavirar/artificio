@@ -517,8 +517,22 @@ export interface NotificationOutboxRow {
   processed_at: Date | null;
 }
 
+/**
+ * Sessão de refresh (migration_013). Um jti por refresh emitido; logout e rotação
+ * gravam `revoked_at`. O access token não passa por esta tabela.
+ */
+export interface RefreshSessionRow {
+  jti: string;
+  user_id: string;
+  created_at: Generated<Date>;
+  expires_at: Date;
+  revoked_at: Date | null;
+  replaced_by: string | null;
+}
+
 export interface Database {
   users: UserRow;
+  refresh_sessions: RefreshSessionRow;
   admin_secrets: AdminSecretRow;
   community_service_credential: CommunityServiceCredentialRow;
   community_actor: CommunityActorRow;
