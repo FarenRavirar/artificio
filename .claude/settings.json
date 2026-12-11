@@ -43,6 +43,7 @@
     ],
     "ask": [
       "Bash(git commit:*)",
+      "Bash(SKIP_MIGRATION_TESTS=1 git commit -F:*)",
       "Bash(git worktree:*)",
       "Bash(git merge:*)",
       "Bash(git reset:*)",

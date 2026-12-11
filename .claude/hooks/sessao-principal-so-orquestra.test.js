@@ -150,3 +150,27 @@ test('PowerShell: leitura passa e o proibido é negado', () => {
     assert.ok(ps(c), c);
   }
 });
+
+test('SKIP_MIGRATION_TESTS=1 git commit -F <arquivo|-> passa (exceção nominal, continua ask)', () => {
+  assert.strictEqual(bash('SKIP_MIGRATION_TESTS=1 git commit -F -'), null);
+  assert.strictEqual(bash('SKIP_MIGRATION_TESTS=1 git commit -F msg.txt'), null);
+  assert.strictEqual(bash('SKIP_MIGRATION_TESTS=1 git commit -F C:\\tmp\\msg.txt'), null);
+  assert.strictEqual(bash("SKIP_MIGRATION_TESTS=1 git commit -F - <<'EOF'\nmsg\nEOF"), null);
+});
+
+test('prefixo de ambiente diferente, encadeamento, --amend e flags extras continuam negados', () => {
+  for (const c of [
+    'FOO=1 git commit -F -',
+    'SKIP_MIGRATION_TESTS=0 git commit -F -',
+    'SKIP_MIGRATION_TESTS=1 rm -rf x',
+    'SKIP_MIGRATION_TESTS=1 git commit -F msg.txt && rm x',
+    'SKIP_MIGRATION_TESTS=1 git commit -F msg.txt; ls',
+    'SKIP_MIGRATION_TESTS=1 ls && SKIP_MIGRATION_TESTS=1 git commit -F -',
+    'SKIP_MIGRATION_TESTS=1 git commit -F msg.txt --amend',
+    'SKIP_MIGRATION_TESTS=1 git commit -m x',
+    'SKIP_MIGRATION_TESTS=1 git commit -F "msg.txt"',
+    'git commit -F msg.txt',
+  ]) {
+    assert.ok(bash(c), c);
+  }
+});
