@@ -44,6 +44,12 @@ const PROIBIDOS = [
   [/Invoke-Expression|\biex\b/i, 'Invoke-Expression / iex'],
 ];
 
+// Exceção nominal (mantenedor, autorização por ação): commit com SKIP_MIGRATION_TESTS=1
+// e -F (arquivo ou "-"). Casa o comando INTEIRO, sem separador, sem aspas, sem outro
+// prefixo de ambiente. Continua em ask (settings.json `permissions.ask`), então
+// cada commit ainda pede aprovação ao mantenedor. Qualquer desvio cai na regra geral.
+const COMMIT_COM_SKIP = /^SKIP_MIGRATION_TESTS=1 git commit -F (?:-|[A-Za-z0-9._\\/:~-]+)$/;
+
 const PERMITIDOS = [
   /^(?:ls|cat|head|tail|wc|date|pwd|cd|rg|grep|find|read)(?:\s|$)/,
   /^git\s+(?:status|diff|log|show|rev-parse|add|push)(?:\s|$)/,
@@ -91,6 +97,7 @@ function motivoEdicao(input) {
 function motivoShell(comando) {
   if (typeof comando !== 'string' || comando.trim() === '') return 'comando vazio';
   const limpo = comando.replace(HEREDOC, '$1');
+  if (COMMIT_COM_SKIP.test(limpo.trim())) return null;
   for (const [regex, rotulo] of PROIBIDOS) {
     if (regex.test(limpo)) return `comando contém ${rotulo}`;
   }

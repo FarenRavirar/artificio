@@ -9,11 +9,23 @@ import { fileURLToPath } from "node:url";
 import { requireAuth, csrfProtection, type Session } from "@artificio/auth";
 import type { Kysely } from "kysely";
 import { BRAND_DOMAIN, BRAND_ORIGIN } from "@artificio/config";
-import { accessCookieName, clearSessionCookies, refreshCookieName, setSessionCookies } from "./cookies.js";
+import {
+  accessCookieName,
+  clearSessionCookies,
+  readCookie,
+  refreshCookieName,
+  setSessionCookies,
+} from "./cookies.js";
 import type { Database } from "./db.js";
 import type { AccountsEnv } from "./env.js";
 import { createGoogleClient, readGoogleProfile } from "./google.js";
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from "./tokens.js";
+import {
+  createRefreshSession,
+  replaceRefreshSession,
+  revokeRefreshSession,
+  rotateRefreshSession,
+} from "./refreshSessions.js";
 import { destroyAssetResult, isConfigured as isMediaConfigured, uploadBuffer } from "@artificio/media";
 import {
   deleteUser,
@@ -332,11 +344,12 @@ export function createApp(env: AccountsEnv, db: Kysely<Database>): express.Expre
         env.GOOGLE_CLIENT_ID,
       );
       const user = await upsertGoogleUser(db, profile, env.ACCOUNTS_BOOTSTRAP_ADMIN_EMAIL);
+      const session = await createRefreshSession(db, user.id);
       setSessionCookies(
         res,
         env,
         signAccessToken(user, env),
-        signRefreshToken(user, env),
+        signRefreshToken(user, env, session.jti),
       );
 
       const returnUrl = readStateReturnUrl(req.query.state, env);
@@ -402,13 +415,24 @@ export function createApp(env: AccountsEnv, db: Kysely<Database>): express.Expre
       const user = await updateUserAvatar(db, session.user.id, stored.url);
       // Cookies reemitidos porque o avatar viaja dentro do token de sessão: sem
       // isto a foto nova só apareceria no próximo login, e o usuário veria a
-      // antiga logo após trocá-la.
-      setSessionCookies(
-        res,
-        env,
-        signAccessToken(user, env),
-        signRefreshToken(user, env),
+      // antiga logo após trocá-la. O refresh anterior é revogado: o par novo
+      // substitui o antigo, e um cookie copiado não sobrevive à troca.
+      // Sem sessão de refresh ativa (logout, expirada, ausente) não há substituto:
+      // a resposta sai sem cookies, senão o avatar reabriria a sessão encerrada.
+      const previous = verifyRefreshToken(readCookie(req, refreshCookieName) ?? "", env);
+      const replacement = await replaceRefreshSession(
+        db,
+        previous && previous.user.id === user.id ? previous.jti : null,
+        user.id,
       );
+      if (replacement) {
+        setSessionCookies(
+          res,
+          env,
+          signAccessToken(user, env),
+          signRefreshToken(user, env, replacement.jti),
+        );
+      }
       res.json({ user });
     } catch (error) {
       next(error);
@@ -471,41 +495,60 @@ export function createApp(env: AccountsEnv, db: Kysely<Database>): express.Expre
     }
   });
 
-  app.post("/api/auth/logout", (_req, res) => {
+  // Logout revoga o refresh atual no servidor. Cookie ausente ou ilegível não
+  // falha: não há o que revogar, e os cookies são limpos mesmo assim. Falha do
+  // banco é erro de verdade (500, cookies mantidos para o cliente tentar de novo),
+  // porque nesse caso o refresh continuaria válido.
+  app.post("/api/auth/logout", async (req, res, next) => {
+    try {
+      const current = verifyRefreshToken(readCookie(req, refreshCookieName) ?? "", env);
+      if (current) await revokeRefreshSession(db, current.user.id, current.jti);
+    } catch (error) {
+      next(error);
+      return;
+    }
     clearSessionCookies(res, env);
     res.status(204).send();
   });
 
   app.get("/api/auth/refresh", async (req, res, next) => {
-    const token =
-      typeof req.cookies?.[refreshCookieName] === "string"
-        ? req.cookies[refreshCookieName]
-        : null;
-    const tokenUser = token ? verifyRefreshToken(token, env) : null;
+    const verified = verifyRefreshToken(readCookie(req, refreshCookieName) ?? "", env);
 
-    if (!tokenUser) {
+    if (!verified) {
       clearSessionCookies(res, env);
       res.status(401).json({ error: "unauthorized" });
       return;
     }
 
     try {
-      // Spec 090 T1.2: o refresh é a fronteira de reidratação. Papel, perfil e
-      // roleVersion vêm do banco; claim antiga só autentica o ID da sessão.
-      const user = await findAuthUserById(db, tokenUser.id);
-      if (!user) {
-        clearSessionCookies(res, env);
-        res.status(401).json({ error: "unauthorized" });
+      // Rotação numa transação só (refreshSessions.ts): claim do jti, leitura do
+      // usuário e criação do substituto. Spec 090 T1.2: papel e perfil vêm do banco.
+      const outcome = await rotateRefreshSession(db, {
+        jti: verified.jti,
+        userId: verified.user.id,
+        loadUser: (conn, userId) => findAuthUserById(conn, userId),
+      });
+
+      if (outcome.kind === "rotated") {
+        setSessionCookies(
+          res,
+          env,
+          signAccessToken(outcome.user, env),
+          signRefreshToken(outcome.user, env, outcome.jti),
+        );
+        res.json({ user: outcome.user });
         return;
       }
-
-      setSessionCookies(
-        res,
-        env,
-        signAccessToken(user, env),
-        signRefreshToken(user, env),
-      );
-      res.json({ user });
+      if (outcome.kind === "benign") {
+        // Corrida benigna (mesmo refresh apresentado em paralelo logo após a rotação):
+        // responde a sessão, sem emitir cookies nem limpar os existentes. O par vencedor
+        // é o que o navegador guarda; limpar aqui apagaria o cookie recém-emitido.
+        res.json({ user: outcome.user });
+        return;
+      }
+      // reuse (já revogado fora da janela), invalid, no_user: sessão não vale.
+      clearSessionCookies(res, env);
+      res.status(401).json({ error: "unauthorized" });
     } catch (error) {
       next(error);
     }
