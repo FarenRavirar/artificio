@@ -78,6 +78,12 @@ on:
         required: false
         default: false
         type: boolean
+      # CI por modulo: false = job `CI <modulo>` fica skipped (so o deploy.yml passa false,
+      # quando o modulo nao foi afetado). Default true mantem o comportamento de quem nao passa.
+      ci:
+        required: false
+        default: true
+        type: boolean
       reconcile_same_project_orphans:
         required: false
         default: false
@@ -131,6 +137,7 @@ jobs:
 
   ci:
     name: CI ${{ inputs.module }}
+    if: ${{ inputs.ci }}
     runs-on: ubuntu-latest
     services:
       postgres:

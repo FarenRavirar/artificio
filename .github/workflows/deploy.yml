@@ -127,6 +127,7 @@ jobs:
           REF: ${{ github.ref }}
           BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           branch="${REF#refs/heads/}"
@@ -137,6 +138,18 @@ jobs:
           if [ -z "$modules" ]; then
             echo "ERRO: nenhum modulo em $MANIFEST (manifesto vazio ou .modules ausente)."
             exit 1
+          fi
+          # CI por modulo (so PR/push): o CI do modulo roda se ele ou o que ele compila mudou.
+          # Base: PR => base.sha; push => before. Base invalida => CI de todos (seguro).
+          base=""
+          if [ "$EVENT" = "pull_request" ]; then base="${PR_BASE:-}"; elif [ "$EVENT" = "push" ]; then base="${BEFORE:-}"; fi
+          changed_ok=false
+          changed=""
+          if [ -n "$base" ] && git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+            changed=$(git diff --name-only "$base" "$SHA")
+            changed_ok=true
+          else
+            echo "::warning::base do CI por modulo nao resolvida ($EVENT): CI de todos os modulos."
           fi
           for m in $modules; do
             entry=$(jq -c --arg m "$m" '.modules[] | select(.module==$m)' "$MANIFEST")
@@ -186,9 +199,36 @@ jobs:
               exit 1
             fi
 
-            entry=$(echo "$entry" | jq -c --argjson d "$deploy" --arg eo "$eo" '. + {deploy: $d, env_override: $eo}')
+            # ci: o job `CI <modulo>` roda se o modulo foi afetado (ou se ha deploy/dispatch,
+            # que nunca pulam CI). Docs/specs/md nao afetam nenhum modulo; apps/<x> afeta o
+            # modulo cujo deploy_paths o cobre; qualquer outro arquivo (packages/**, raiz,
+            # .github, scripts) afeta todos. Medido: closure do turbo de cada modulo fica
+            # dentro do proprio deploy_paths + packages/.
+            ci=false
+            if [ "$changed_ok" != true ]; then
+              ci=true
+            else
+              while IFS= read -r f; do
+                [ -z "$f" ] && continue
+                case "$f" in
+                  docs/*|specs/*|*.md) ;;
+                  apps/*)
+                    while IFS= read -r p; do
+                      [ -z "$p" ] && continue
+                      case "$f" in
+                        "$p"/*) ci=true ;;
+                        *) ;; # arquivo fora deste deploy_path: nao afeta o modulo (caso normal)
+                      esac
+                    done < <(echo "$entry" | jq -r '.deploy_paths[]') ;;
+                  *) ci=true ;;
+                esac
+              done <<< "$changed"
+            fi
+            if [ "$deploy" = "true" ] || [ "$EVENT" = "workflow_dispatch" ]; then ci=true; fi
+
+            entry=$(echo "$entry" | jq -c --argjson d "$deploy" --argjson c "$ci" --arg eo "$eo" '. + {deploy: $d, env_override: $eo, ci: $c}')
             include=$(echo "$include" | jq -c --argjson e "$entry" '. + [$e]')
-            echo "module=$m deploy=$deploy env_override=$eo event=$EVENT ref=$REF"
+            echo "module=$m deploy=$deploy ci=$ci env_override=$eo event=$EVENT ref=$REF"
           done
 
           count=$(echo "$include" | jq 'length')
@@ -219,6 +259,7 @@ jobs:
       db_name_beta: ${{ matrix.db_name_beta }}
       db_user: ${{ matrix.db_user }}
       deploy: ${{ matrix.deploy }}
+      ci: ${{ matrix.ci }}
       reconcile_same_project_orphans: ${{ matrix.reconcile_same_project_orphans }}
       # So o dispatch manual pode ligar isto; push automatico nunca (o input nem
       # existe em `on: push`, entao a expressao resolve para false).
