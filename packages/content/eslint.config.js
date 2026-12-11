@@ -11,7 +11,7 @@ export default [
     // máquina que já rodou build, o lint entrava no JS compilado e acusava
     // `'process' is not defined  no-undef` em dist-cjs/site.js — erro do
     // artefato, não do fonte. `turbo.json` já lista dist-cjs/** como output.
-    ignores: ["dist/**", "dist-cjs/**", "node_modules/**", "coverage/**"],
+    ignores: ["dist/**", "dist-cjs/**", "node_modules/**", "coverage/**", "vitest.config.ts"],
   },
   {
     files: ["**/*.{ts,tsx}"],

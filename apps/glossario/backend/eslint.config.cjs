@@ -5,7 +5,7 @@ module.exports = [
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    ignores: ["dist/**", "node_modules/**", "coverage/**", "eslint.config.cjs"],
+    ignores: ["dist/**", "node_modules/**", "coverage/**", "eslint.config.cjs", "vitest.config.ts"],
   },
   {
     files: ["**/*.{ts,tsx}"],

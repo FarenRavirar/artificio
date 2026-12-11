@@ -5,7 +5,7 @@ export default [
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    ignores: ["dist/**", "dist-cjs/**", "node_modules/**", "coverage/**"],
+    ignores: ["dist/**", "dist-cjs/**", "node_modules/**", "coverage/**", "vitest.config.ts"],
   },
   {
     files: ["**/*.{ts,tsx}"],

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ChangelogEntry, ChangelogModalLabels } from "./changelog.js";
 import { DEFAULT_CHANGELOG_LABELS, normalizeChangelogEntries } from "./changelog.js";

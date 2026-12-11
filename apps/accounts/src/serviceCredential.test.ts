@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { verify as argon2VerifyReal } from "@node-rs/argon2";
 import {
   hasScope,
   hashServiceSecret,
@@ -7,6 +8,14 @@ import {
   SERVICE_SCOPES,
   type ServiceCredentialIdentity,
 } from "./serviceCredential.js";
+
+// Espião do verify do Argon2id: envolve a implementação real (o hash e a
+// verificação continuam reais), só registra as chamadas.
+vi.mock("@node-rs/argon2", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@node-rs/argon2")>();
+  return { ...actual, verify: vi.fn(actual.verify) };
+});
+const argon2Verify = vi.mocked(argon2VerifyReal);
 
 /**
  * Stub de Kysely com a superfície exata que `resolveServiceCredential` usa.
@@ -143,18 +152,33 @@ describe("resolveServiceCredential", () => {
     }
   });
 
-  it("gasta tempo de verificacao mesmo sem credencial, contra enumeracao", async () => {
-    // "token_id não existe" respondia em microssegundos e "existe, segredo
-    // errado" em ~50ms de Argon2id. A diferença é mensurável pela rede e permite
-    // descobrir quais token_id estão registrados.
-    const inicio = Date.now();
+  it("roda Argon2id com hash descartável mesmo sem credencial, contra enumeracao", async () => {
+    // Contra enumeração de token_id (OWASP Authentication Cheat Sheet: a resposta
+    // deve levar aproximadamente o mesmo tempo para credencial inexistente e
+    // credencial errada). O fato que protege é a chamada ao KDF, não uma duração:
+    // medir milissegundos tornava o teste dependente da máquina (CI: 4 ms contra
+    // limiar de 5 ms, mesmo código). Por isso espionamos o verify do @node-rs/argon2.
+    argon2Verify.mockClear();
     const identity = await resolveServiceCredential(stubDb(undefined), `x-prod-abcd1234.${SECRET}`);
-    const decorrido = Date.now() - inicio;
 
     expect(identity).toBeNull();
-    // Limiar folgado de propósito: o ponto é provar que o Argon2id roda, não
-    // cravar uma duração, que varia com a máquina e tornaria o teste instável.
-    expect(decorrido, "verificação descartável deveria custar tempo de KDF").toBeGreaterThan(5);
+    expect(argon2Verify).toHaveBeenCalledTimes(1);
+    // O hash comparado é o descartável (formato PHC do Argon2id), não um hash real.
+    const [hashComparado] = argon2Verify.mock.calls[0]!;
+    expect(hashComparado).toMatch(/^\$argon2id\$/);
+  });
+
+  it("credencial existente com segredo errado também roda o verify (mesmo caminho de custo)", async () => {
+    argon2Verify.mockClear();
+    const hash = await hashServiceSecret("outro-segredo-qualquer-123456789012");
+    const identity = await resolveServiceCredential(
+      stubDb(await credentialRow({ token_hash: hash })),
+      `downloads-prod-abcd1234.${SECRET}`,
+    );
+
+    expect(identity).toBeNull();
+    // Verifica contra o hash armazenado (não só contra o descartável).
+    expect(argon2Verify.mock.calls.map(([h]) => h)).toContain(hash);
   });
 
   it("falha fechado com hash corrompido, sem lancar", async () => {
