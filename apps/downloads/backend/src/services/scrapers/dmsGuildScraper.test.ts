@@ -1,22 +1,20 @@
+import { mockDependenciasDeScraper } from './scraperMocks';
 // T3.3 (spec 084) — mesma logica defensiva do driveThruRpgScraper.test.ts
 // (mesma plataforma OneBookShelf, mesmo WAF).
 
 const rateLimiterWaitMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('../scraperRateLimiter', async () => ({ ScraperRateLimiter: (await import('./scraperMocks')).construtorQueDevolve({ wait: rateLimiterWaitMock }) }));
-
 const fetchSimpleMock = vi.hoisted(() => vi.fn());
-vi.mock('./httpFetch', () => ({
-  fetchSimple: fetchSimpleMock,
-  looksBlocked: (result: { status: number }) => result.status === 403 || result.status === 429,
-}));
-
 const patchrightFetchMock = vi.hoisted(() => vi.fn());
-vi.mock('../headlessEngine/patchrightClient', async () => ({ PatchrightEngine: (await import('./scraperMocks')).construtorQueDevolve({ fetchRendered: patchrightFetchMock }) }));
-
 const camoufoxFetchMock = vi.hoisted(() => vi.fn());
-vi.mock('../headlessEngine/camoufoxClient', async () => ({ CamoufoxEngine: (await import('./scraperMocks')).construtorQueDevolve({ fetchRendered: camoufoxFetchMock }) }));
+mockDependenciasDeScraper({ rateLimiterWaitMock, fetchSimpleMock, patchrightFetchMock, camoufoxFetchMock });
 
-import { DmsGuildScraper } from './dmsGuildScraper';
+let DmsGuildScraper: typeof import('./dmsGuildScraper').DmsGuildScraper;
+
+beforeAll(async () => {
+  ({ DmsGuildScraper } = await import('./dmsGuildScraper'));
+});
+// Import dinâmico no beforeAll: roda depois de registrar os mocks acima.
+
 
 beforeEach(() => {
   fetchSimpleMock.mockReset();

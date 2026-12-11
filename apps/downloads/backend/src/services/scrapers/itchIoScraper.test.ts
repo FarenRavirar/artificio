@@ -1,3 +1,4 @@
+import { mockDependenciasDeScraper } from './scraperMocks';
 // T3.1 (spec 084) — fixtures sao trechos MINIMOS reais (extraidos via fetch
 // direto de itch.io durante a implementacao, nao especulados) preservando os
 // seletores exatos confirmados: card `class="title game_link"`, preco via
@@ -5,23 +6,26 @@
 // og:description com atributo `content` antes de `property`.
 
 const rateLimiterWaitMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('../scraperRateLimiter', async () => ({ ScraperRateLimiter: (await import('./scraperMocks')).construtorQueDevolve({ wait: rateLimiterWaitMock }) }));
-
 const fetchSimpleMock = vi.hoisted(() => vi.fn());
-vi.mock('./httpFetch', () => ({
-  fetchSimple: fetchSimpleMock,
-  looksBlocked: (result: { status: number }) => result.status === 403 || result.status === 429,
-}));
-
 const patchrightFetchMock = vi.hoisted(() => vi.fn());
-vi.mock('../headlessEngine/patchrightClient', async () => ({ PatchrightEngine: (await import('./scraperMocks')).construtorQueDevolve({ fetchRendered: patchrightFetchMock }) }));
-
 const camoufoxFetchMock = vi.hoisted(() => vi.fn());
-vi.mock('../headlessEngine/camoufoxClient', async () => ({ CamoufoxEngine: (await import('./scraperMocks')).construtorQueDevolve({ fetchRendered: camoufoxFetchMock }) }));
+mockDependenciasDeScraper({ rateLimiterWaitMock, fetchSimpleMock, patchrightFetchMock, camoufoxFetchMock });
 
-import { ItchIoScraper } from './itchIoScraper';
-import { GrimoriosEDadosScraper } from './grimoriosEDadosScraper';
-import { parseItchIsTabletopRpg, parseItchListing, parseItchTaxonomyHints } from './itchIoParser';
+let ItchIoScraper: typeof import('./itchIoScraper').ItchIoScraper;
+let GrimoriosEDadosScraper: typeof import('./grimoriosEDadosScraper').GrimoriosEDadosScraper;
+let parseItchIsTabletopRpg: typeof import('./itchIoParser').parseItchIsTabletopRpg;
+let parseItchListing: typeof import('./itchIoParser').parseItchListing;
+let parseItchTaxonomyHints: typeof import('./itchIoParser').parseItchTaxonomyHints;
+
+beforeAll(async () => {
+  ({ ItchIoScraper } = await import('./itchIoScraper'));
+  ({ GrimoriosEDadosScraper } = await import('./grimoriosEDadosScraper'));
+  ({ parseItchIsTabletopRpg, parseItchListing, parseItchTaxonomyHints } = await import('./itchIoParser'));
+});
+// Import dinâmico no beforeAll: roda depois de registrar os mocks acima.
+
+
+
 import fs from 'node:fs';
 import path from 'node:path';
 

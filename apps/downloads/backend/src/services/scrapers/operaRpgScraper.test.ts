@@ -1,18 +1,21 @@
+import { mockDependenciasDeScraper } from './scraperMocks';
 // T3.2 (spec 084) — fixture e trecho MINIMO real (extraido via fetch direto
 // de operarpg.com.br/downloads/aventuras durante a implementacao), formato
 // confirmado: <a class="download-item" href="...pdf"><span><b>Titulo</b>
 // <br/><small>por Autor · Descricao</small></span></a>.
 
 const rateLimiterWaitMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('../scraperRateLimiter', async () => ({ ScraperRateLimiter: (await import('./scraperMocks')).construtorQueDevolve({ wait: rateLimiterWaitMock }) }));
-
 const fetchSimpleMock = vi.hoisted(() => vi.fn());
-vi.mock('./httpFetch', () => ({
-  fetchSimple: fetchSimpleMock,
-  looksBlocked: (result: { status: number }) => result.status === 403 || result.status === 429,
-}));
+mockDependenciasDeScraper({ rateLimiterWaitMock, fetchSimpleMock });
 
-import { OperaRpgScraper, resolveOperaMaterialTypeHint } from './operaRpgScraper';
+let OperaRpgScraper: typeof import('./operaRpgScraper').OperaRpgScraper;
+let resolveOperaMaterialTypeHint: typeof import('./operaRpgScraper').resolveOperaMaterialTypeHint;
+
+beforeAll(async () => {
+  ({ OperaRpgScraper, resolveOperaMaterialTypeHint } = await import('./operaRpgScraper'));
+});
+// Import dinâmico no beforeAll: roda depois de registrar os mocks acima.
+
 import fs from 'node:fs';
 import path from 'node:path';
 
