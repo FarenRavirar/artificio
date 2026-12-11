@@ -1075,7 +1075,7 @@ router.get('/:slug', async (req: Request, res: Response) => {
     const gmVttPlatforms = table.gm_user_id ? await db
       .selectFrom('gm_profiles as gm')
       .innerJoin('vtt_platforms as vtt', (join) =>
-        join.on(sql.raw('vtt.id = ANY(gm.preferred_vtt_platforms)'))
+        join.on(sql.raw<boolean>('vtt.id = ANY(gm.preferred_vtt_platforms)'))
       )
       .select([
         'vtt.id',

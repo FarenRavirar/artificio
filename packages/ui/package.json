@@ -48,13 +48,13 @@
     "@artificio/changelog": "workspace:*",
     "@artificio/config": "workspace:*",
     "@artificio/content-editor": "workspace:*",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.7"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@testing-library/react": "^16.3.2",
-    "@types/react-dom": "^19.1.6",
-    "@vitejs/plugin-react": "^6.0.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "jsdom": "^29.1.1",
     "vite": "^8.1.6"
   }

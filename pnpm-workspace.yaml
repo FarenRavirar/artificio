@@ -15,14 +15,13 @@ packages:
 # pnpm 11.8.0 reescrever o sufixo de peer do `debug` no lock a cada mudança de
 # dependência (spec 105 T3.1).
 catalog:
-  tsx: 4.22.4
+  tsx: 4.23.15
 overrides:
   "form-data@<4.0.6": ">=4.0.6"
-  # 10 CVEs medidas pelo Snyk em 2026-09-13, a pior CVE-2026-84961 (CWE-295,
-  # CVSS 9.1 crítica): validação imprópria de certificado. Junto vêm smuggling
-  # de request, cookie persistente com dado sensível e 3 de exceção não
-  # capturada. O teto `<8` mantém a major que os consumidores declaram.
-  "undici@<7.29.1": ">=7.29.1 <8"
+  # Audit de 2026-12-10: 8 advisories de undici 7.x pedem >=7.30.1 (4 high, 4
+  # moderate). O piso anterior 7.29.1 deixava a versão instalada 7.29.1 de fora
+  # do override. O teto `<8` mantém a major que os consumidores declaram.
+  "undici@<7.30.1": ">=7.30.1 <8"
   # A faixa 8.x precisa de entrada PRÓPRIA: o teto `<8` acima não a alcança, e
   # `downloads/backend` declara `undici@^8.10.0` direto — sem esta linha as 10
   # CVEs seguiriam abertas lá. Mesmo padrão do `nanoid@<3.3.17` desta lista.
@@ -64,9 +63,11 @@ overrides:
   # `normalizeOptions` ignora o `limit` quando ele não parseia, e o parser passa
   # a aceitar corpo de tamanho arbitrário.
   #
-  # Transitiva de `express@5.2.1` e `express-rate-limit@8.5.2`. O 2.3.0 é a
-  # correção e satisfaz o `^2.2.0` que o express 5 declara.
-  "body-parser@<2.3.0": ">=2.3.0 <3"
+  # Audit de 2026-12-10: o advisory agora pede >=2.4.0 (high). O piso 2.3.0
+  # deixava a versão 2.3.0 instalada fora do override. Transitiva de
+  # `express` e `express-rate-limit`; `express@5.3.0` declara `^2.3.0`, então
+  # 2.4.0 satisfaz o pai.
+  "body-parser@<2.4.0": ">=2.4.0 <3"
   # Snyk CWE-918 (SSRF, CVSS 6.9), 3 ocorrências: `fromURL` aceitava host que
   # não é IPv6 em vez de falhar como o contrato promete.
   #
@@ -85,7 +86,10 @@ overrides:
   #
   # `^10.2.0` é o que o express-rate-limit declara, então o 10.5.0 entra sem
   # quebrar semver.
-  "ip-address@<10.5.0": ">=10.5.0 <11"
+  #
+  # Audit de 2026-12-10: advisories moderate de ip-address pedem >=10.5.1,
+  # >=10.7.1 e >=10.7.4. O piso 10.7.4 é o maior; o `<11` evita a major.
+  "ip-address@<10.7.4": ">=10.7.4 <11"
   # NÃO é CVE: é duplicata de instância que quebra o editor do site-admin.
   #
   # `@blocknote/core@0.51.4` depende de `prosemirror-model@1.25.7` direto, e da
@@ -131,10 +135,13 @@ overrides:
   # corpo sem limite efetivo. E SNYK-JS-QS-19432019 / CVE-2026-82417 (CWE-248,
   # CVSS 6.9): exceção não capturada derruba o processo. Ambos com PoC público.
   #
-  # Transitiva de `express@5.2.1` — chega a todo backend do monorepo, não só ao
+  # Transitiva de `express` — chega a todo backend do monorepo, não só ao
   # `mesas`. O 6.16.0 é a correção nomeada pelo Snyk e satisfaz o `^6.14.0` que o
   # express 5 declara, então entra sem quebrar semver.
-  "qs@<6.16.0": ">=6.16.0 <7"
+  #
+  # Audit de 2026-12-10: o advisory agora pede >=6.16.1 (moderate). O piso 6.16.0
+  # deixava a versão 6.16.0 instalada fora do override.
+  "qs@<6.16.1": ">=6.16.1 <7"
   # NÃO é CVE: é dependência sem versão. `@paulirish/trace_engine` (via
   # `lighthouse`) declara `third-party-web` e `legacy-javascript` como `latest`,
   # então toda re-resolução da árvore do lighthouse puxa a versão publicada no
