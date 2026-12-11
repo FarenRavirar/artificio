@@ -102,6 +102,20 @@ describe("/api/auth/me", () => {
   });
 });
 
+type SessionRow = {
+  jti: string;
+  user_id: string;
+  created_at: Date;
+  expires_at: Date;
+  revoked_at: Date | null;
+};
+
+const SESSION_JTI = "7d3c1e2a-4b5f-4c8d-9e0f-1a2b3c4d5e6f";
+const OTHER_JTI = "8e4d2f3b-5c6a-4d9e-8f1a-2b3c4d5e6f70";
+const ORIGIN = "https://accounts.artificiorpg.com";
+
+// Fake de banco para as rotas de auth: `users` devolve `row`; `refresh_sessions`
+// é o array `sessions` passado pelo teste (mesmo semântica de refreshSessions.test.ts).
 function fakeAuthDb(row: {
   avatar: string | null;
   email: string;
@@ -109,19 +123,60 @@ function fakeAuthDb(row: {
   name: string;
   role: "user" | "moderator" | "admin";
   role_version: number;
-} | undefined) {
+} | undefined, sessions: SessionRow[] = []) {
+  const now = () => new Date();
+  const val = (v: unknown) => (typeof v === "object" && v !== null && !(v instanceof Date) ? now() : v);
+  const table = (name: string) => {
+    const filters: [string, string, unknown][] = [];
+    let setValues: Record<string, unknown> | null = null;
+    const hits = () => sessions.filter((r) => filters.every(([c, op, raw]) => {
+      const cell = (r as Record<string, unknown>)[c];
+      const want = val(raw);
+      if (op === "=") return cell === want;
+      if (op === "is") return cell === null;
+      if (op === ">") return (cell as Date).getTime() > (want as Date).getTime();
+      return false;
+    }));
+    const q = {
+      where(c: string, op: string, raw: unknown) { filters.push([c, op, raw]); return q; },
+      set(v: Record<string, unknown>) { setValues = v; return q; },
+      select() { return q; },
+      returning() { return q; },
+      async execute() {
+        if (setValues) hits().forEach((r) => Object.assign(r, Object.fromEntries(Object.entries(setValues!).map(([k, v]) => [k, val(v)]))));
+        return [];
+      },
+      async executeTakeFirst() {
+        if (name === "users") return row;
+        if (setValues) {
+          const hit = hits()[0];
+          if (!hit) return undefined;
+          Object.assign(hit, Object.fromEntries(Object.entries(setValues).map(([k, v]) => [k, val(v)])));
+          return { jti: hit.jti };
+        }
+        return hits()[0];
+      },
+    };
+    return q;
+  };
   return {
-    selectFrom: () => ({
-      select: () => ({
-        where: () => ({
-          executeTakeFirst: async () => row,
-        }),
-      }),
+    selectFrom: (t: string) => table(t),
+    updateTable: (t: string) => table(t),
+    insertInto: (t: string) => ({
+      values(v: Omit<SessionRow, "created_at" | "revoked_at">) {
+        return {
+          async execute() {
+            if (t !== "refresh_sessions") throw new Error("insert inesperado: " + t);
+            sessions.push({ ...v, created_at: now(), revoked_at: null });
+            return [];
+          },
+        };
+      },
     }),
   } as never;
 }
 
-function refreshToken(role: "user" | "moderator" | "admin") {
+function refreshToken(role: "user" | "moderator" | "admin", jti: string = SESSION_JTI) {
   return jwt.sign(
     {
       sub: "user-1",
@@ -129,10 +184,21 @@ function refreshToken(role: "user" | "moderator" | "admin") {
       name: "Nome antigo",
       role,
       typ: "refresh",
+      jti,
     },
     env.JWT_REFRESH_SECRET,
     { algorithm: "HS256", expiresIn: "7d" },
   );
+}
+
+function activeSession(jti: string = SESSION_JTI): SessionRow {
+  return {
+    jti,
+    user_id: "user-1",
+    created_at: new Date(),
+    expires_at: new Date(Date.now() + 7 * 24 * 3600_000),
+    revoked_at: null,
+  };
 }
 
 /**
@@ -490,7 +556,7 @@ describe("/api/auth/refresh", () => {
       avatar: null,
       role: "moderator",
       role_version: 2,
-    }));
+    }, [activeSession()]));
 
     const response = await request(app)
       .get("/api/auth/refresh")
@@ -508,7 +574,7 @@ describe("/api/auth/refresh", () => {
       avatar: null,
       role: "user",
       role_version: 3,
-    }));
+    }, [activeSession()]));
 
     const response = await request(app)
       .get("/api/auth/refresh")
@@ -519,12 +585,130 @@ describe("/api/auth/refresh", () => {
   });
 
   it("invalidates a session whose account no longer exists", async () => {
-    const app = createApp(env, fakeAuthDb(undefined));
+    const app = createApp(env, fakeAuthDb(undefined, [activeSession()]));
 
     await request(app)
       .get("/api/auth/refresh")
       .set("Cookie", [`artificio_refresh=${refreshToken("user")}`])
       .expect(401);
+  });
+
+  it("rejects a refresh without jti (legado) and clears the cookies", async () => {
+    const legado = jwt.sign(
+      { sub: "user-1", email: "old@example.com", name: "Nome antigo", role: "user", typ: "refresh" },
+      env.JWT_REFRESH_SECRET,
+      { algorithm: "HS256", expiresIn: "7d" },
+    );
+    const app = createApp(env, fakeAuthDb({
+      id: "user-1", email: "user@example.com", name: "Pessoa", avatar: null, role: "user", role_version: 1,
+    }, [activeSession()]));
+
+    const response = await request(app)
+      .get("/api/auth/refresh")
+      .set("Cookie", [`artificio_refresh=${legado}`])
+      .expect(401);
+
+    expect(String(response.headers["set-cookie"] ?? "")).toContain("artificio_refresh=;");
+  });
+
+  it("rotates: the refresh is consumed and a new jti is issued", async () => {
+    const sessions = [activeSession()];
+    const app = createApp(env, fakeAuthDb({
+      id: "user-1", email: "user@example.com", name: "Pessoa", avatar: null, role: "user", role_version: 1,
+    }, sessions));
+
+    await request(app)
+      .get("/api/auth/refresh")
+      .set("Cookie", [`artificio_refresh=${refreshToken("user")}`])
+      .expect(200);
+
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0]!.revoked_at).toBeInstanceOf(Date);
+    expect(sessions[1]).toMatchObject({ user_id: "user-1", revoked_at: null });
+  });
+
+  it("reuse of a revoked jti revokes every active session of the user", async () => {
+    const sessions = [activeSession(), activeSession(OTHER_JTI)];
+    const app = createApp(env, fakeAuthDb({
+      id: "user-1", email: "user@example.com", name: "Pessoa", avatar: null, role: "user", role_version: 1,
+    }, sessions));
+
+    await request(app)
+      .get("/api/auth/refresh")
+      .set("Cookie", [`artificio_refresh=${refreshToken("user")}`])
+      .expect(200);
+    // Segunda apresentação do mesmo refresh: cópia roubada.
+    await request(app)
+      .get("/api/auth/refresh")
+      .set("Cookie", [`artificio_refresh=${refreshToken("user")}`])
+      .expect(401);
+
+    const ativas = sessions.filter((r) => r.revoked_at === null);
+    expect(ativas).toHaveLength(0);
+  });
+
+  it("refresh of a session revoked by logout is rejected", async () => {
+    const sessions = [activeSession()];
+    const app = createApp(env, fakeAuthDb({
+      id: "user-1", email: "user@example.com", name: "Pessoa", avatar: null, role: "user", role_version: 1,
+    }, sessions));
+
+    await request(app)
+      .post("/api/auth/logout")
+      .set("Origin", ORIGIN)
+      .set("Cookie", [`artificio_refresh=${refreshToken("user")}`])
+      .expect(204);
+
+    await request(app)
+      .get("/api/auth/refresh")
+      .set("Cookie", [`artificio_refresh=${refreshToken("user")}`])
+      .expect(401);
+  });
+});
+
+describe("/api/auth/logout", () => {
+  it("answers 204 and clears both cookies without cookie and without touching the database", async () => {
+    const app = createApp(env, null as never);
+
+    const response = await request(app)
+      .post("/api/auth/logout")
+      .set("Origin", ORIGIN)
+      .expect(204);
+
+    const cookies = String(response.headers["set-cookie"] ?? "");
+    expect(cookies).toContain("artificio_session=;");
+    expect(cookies).toContain("artificio_refresh=;");
+  });
+
+  it("answers 204 for an illegible refresh cookie, without revoking anything", async () => {
+    const app = createApp(env, null as never);
+
+    await request(app)
+      .post("/api/auth/logout")
+      .set("Origin", ORIGIN)
+      .set("Cookie", ["artificio_refresh=lixo.nao.assinado"])
+      .expect(204);
+  });
+
+  it("returns 500 and keeps the cookies when revoking fails, so the client can retry", async () => {
+    const broken = {
+      updateTable: () => ({
+        set: () => ({
+          where: () => ({
+            where: () => ({ execute: async () => { throw new Error("db down"); } }),
+          }),
+        }),
+      }),
+    } as never;
+    const app = createApp(env, broken);
+
+    const response = await request(app)
+      .post("/api/auth/logout")
+      .set("Origin", ORIGIN)
+      .set("Cookie", [`artificio_refresh=${refreshToken("user")}`])
+      .expect(500);
+
+    expect(response.headers["set-cookie"]).toBeUndefined();
   });
 });
 

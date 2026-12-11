@@ -2,6 +2,8 @@ import jwt from "jsonwebtoken";
 import type { User } from "@artificio/auth";
 import type { AccountsEnv } from "./env.js";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function signAccessToken(user: User, env: AccountsEnv) {
   return jwt.sign(
     {
@@ -17,7 +19,11 @@ export function signAccessToken(user: User, env: AccountsEnv) {
   );
 }
 
-export function signRefreshToken(user: User, env: AccountsEnv) {
+/**
+ * Refresh com `jti` (migration_013): o id vai no claim `jti` e é gravado em
+ * `refresh_sessions`. Sem sessão ativa com esse id, o refresh não vale.
+ */
+export function signRefreshToken(user: User, env: AccountsEnv, jti: string) {
   return jwt.sign(
     {
       sub: user.id,
@@ -29,11 +35,14 @@ export function signRefreshToken(user: User, env: AccountsEnv) {
       typ: "refresh",
     },
     env.JWT_REFRESH_SECRET,
-    { algorithm: "HS256", expiresIn: "7d" },
+    { algorithm: "HS256", expiresIn: "7d", jwtid: jti },
   );
 }
 
-export function verifyRefreshToken(token: string, env: AccountsEnv): User | null {
+export function verifyRefreshToken(
+  token: string,
+  env: AccountsEnv,
+): { user: User; jti: string } | null {
   try {
     const payload = jwt.verify(token, env.JWT_REFRESH_SECRET, {
       algorithms: ["HS256"],
@@ -53,16 +62,21 @@ export function verifyRefreshToken(token: string, env: AccountsEnv): User | null
     ) {
       return null;
     }
+    // Refresh emitido antes da migration_013 não tem jti: não vale mais (força login).
+    if (typeof payload.jti !== "string" || !UUID_RE.test(payload.jti)) return null;
     return {
-      id: claims.sub,
-      email: claims.email,
-      name: claims.name,
-      role: claims.role,
-      roleVersion:
-        typeof claims.role_version === "number" && Number.isSafeInteger(claims.role_version)
-          ? claims.role_version
-          : undefined,
-      avatar: typeof claims.avatar === "string" ? claims.avatar : null,
+      jti: payload.jti,
+      user: {
+        id: claims.sub,
+        email: claims.email,
+        name: claims.name,
+        role: claims.role,
+        roleVersion:
+          typeof claims.role_version === "number" && Number.isSafeInteger(claims.role_version)
+            ? claims.role_version
+            : undefined,
+        avatar: typeof claims.avatar === "string" ? claims.avatar : null,
+      },
     };
   } catch {
     return null;

@@ -35,4 +35,11 @@ export function clearSessionCookies(res: Response, env: AccountsEnv) {
   res.clearCookie(refreshCookieName, cookieOptions(env));
 }
 
+/** Lê um cookie como string; ausente, vazio ou não-string vira null (nunca lança). */
+export function readCookie(req: { cookies?: unknown }, name: string): string | null {
+  const jar = req.cookies as Record<string, unknown> | undefined;
+  const value = jar?.[name];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
 export { accessCookieName, refreshCookieName };
