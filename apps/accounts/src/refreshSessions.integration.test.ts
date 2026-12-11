@@ -7,6 +7,7 @@ import {
   createRefreshSession,
   REUSE_WINDOW_MS,
   replaceRefreshSession,
+  purgeExpiredRefreshSessions,
   revokeRefreshSession,
   rotateRefreshSession,
 } from "./refreshSessions.js";
@@ -75,9 +76,47 @@ describe.skipIf(!db)("refresh_sessions contra PostgreSQL real (migration_013)", 
   it("revogado por logout (sem replaced_by) é reuse mesmo dentro da janela", async () => {
     const userId = await criarUsuario();
     const { jti } = await createRefreshSession(db!, userId);
-    await revokeRefreshSession(db!, jti);
+    await revokeRefreshSession(db!, userId, jti);
 
     expect(await claimRefreshSession(db!, jti, userId, crypto.randomUUID())).toBe("reuse");
+  });
+
+  it("logout depois de rotação que ganhou a corrida derruba o sucessor (cadeia replaced_by)", async () => {
+    const userId = await criarUsuario();
+    const { jti } = await createRefreshSession(db!, userId);
+    const rotacao = await rotateRefreshSession(db!, { jti, userId, loadUser: async (_c, id) => usuarioDe(id) });
+    if (rotacao.kind !== "rotated") throw new Error("esperado rotated");
+
+    await revokeRefreshSession(db!, userId, jti);
+
+    const sucessor = await db!.selectFrom("refresh_sessions").select("revoked_at").where("jti", "=", rotacao.jti).executeTakeFirstOrThrow();
+    expect(sucessor.revoked_at).not.toBeNull();
+  });
+
+  it("replaceRefreshSession depois do logout não cria sessão (devolve null)", async () => {
+    const userId = await criarUsuario();
+    const { jti } = await createRefreshSession(db!, userId);
+    await revokeRefreshSession(db!, userId, jti);
+
+    expect(await replaceRefreshSession(db!, jti, userId)).toBeNull();
+  });
+
+  it("purgeExpiredRefreshSessions apaga expirada e mantém revogada ainda no prazo", async () => {
+    const userId = await criarUsuario();
+    const expirada = crypto.randomUUID();
+    const revogada = crypto.randomUUID();
+    await db!
+      .insertInto("refresh_sessions")
+      .values([
+        { jti: expirada, user_id: userId, expires_at: sql<Date>`now() - interval '1 minute'` },
+        { jti: revogada, user_id: userId, expires_at: sql<Date>`now() + interval '1 day'`, revoked_at: sql<Date>`now()` },
+      ] as never)
+      .execute();
+
+    await purgeExpiredRefreshSessions(db!);
+
+    const restantes = await db!.selectFrom("refresh_sessions").select("jti").where("user_id", "=", userId).execute();
+    expect(restantes.map((r) => r.jti)).toEqual([revogada]);
   });
 
   it("jti expirado é inválido mesmo sem revogação", async () => {
@@ -141,6 +180,7 @@ describe.skipIf(!db)("refresh_sessions contra PostgreSQL real (migration_013)", 
     const { jti } = await createRefreshSession(db!, userId);
 
     const novo = await replaceRefreshSession(db!, jti, userId);
+    if (!novo) throw new Error("esperado sessão substituta");
 
     const antigo = await db!.selectFrom("refresh_sessions").select(["replaced_by", "revoked_at"]).where("jti", "=", jti).executeTakeFirstOrThrow();
     expect(antigo.replaced_by).toBe(novo.jti);

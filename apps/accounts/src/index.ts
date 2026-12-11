@@ -4,6 +4,7 @@ import { createApp } from "./app.js";
 import { ensureBootstrapAdmin } from "./globalRoles.js";
 import { shutdownWithError } from "./shutdown.js";
 import { processOutboxPending } from "./notificationOutbox.js";
+import { purgeExpiredRefreshSessions, REFRESH_SWEEP_INTERVAL_MS } from "./refreshSessions.js";
 
 // T3.15 (achado CodeRabbit, PR #255): o único gatilho do fan-out de
 // notificação era o pós-commit de createComment. Sweep periódico cobre o
@@ -39,6 +40,15 @@ try {
     });
   }, OUTBOX_SWEEP_INTERVAL_MS);
   outboxSweep.unref();
+
+  // Sessões de refresh expiradas saem do banco: sem isto a tabela cresce a cada
+  // login e refresh. Falha só gera aviso; a próxima rodada tenta de novo.
+  const refreshSweep = setInterval(() => {
+    purgeExpiredRefreshSessions(db).catch((error) => {
+      console.warn("[refreshSessions] falha na limpeza periódica:", error);
+    });
+  }, REFRESH_SWEEP_INTERVAL_MS);
+  refreshSweep.unref();
 } catch (error: unknown) {
   await fail("accounts failed to start", error);
 }

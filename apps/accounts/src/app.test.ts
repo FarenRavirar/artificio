@@ -8,11 +8,15 @@ import type { AccountsEnv } from "./env.js";
 // caminho tem de incluir a pasta, senão a exclusão falha em silêncio.
 const destroyedAssets = vi.hoisted(() => [] as string[]);
 // `hangDestroy` simula o Cloudinary que não responde: a promessa nunca resolve.
-const mediaState = vi.hoisted(() => ({ hangDestroy: false }));
+// `forceConfigured` (null = valor real do ambiente) deixa o teste do avatar com upload
+// sem depender de credencial de Cloudinary. `uploadBuffer` devolve URL fixa.
+const mediaState = vi.hoisted(() => ({ hangDestroy: false, forceConfigured: null as boolean | null }));
 vi.mock("@artificio/media", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@artificio/media")>();
   return {
     ...actual,
+    isConfigured: () => (mediaState.forceConfigured ?? actual.isConfigured()),
+    uploadBuffer: vi.fn(async () => ({ url: "https://res.example/avatar.png" })),
     destroyAssetResult: vi.fn(async (publicId: string) => {
       destroyedAssets.push(publicId);
       if (mediaState.hangDestroy) return new Promise<boolean>(() => { /* nunca resolve */ });
@@ -155,7 +159,14 @@ function fakeAuthDb(row: {
           Object.assign(hit, Object.fromEntries(Object.entries(setValues).map(([k, v]) => [k, val(v)])));
           return { jti: hit.jti };
         }
-        return hits()[0];
+        // `db_now`: a claim compara com o relógio do banco (fake: instante atual).
+        const hit = hits()[0];
+        return hit && { ...hit, db_now: now() };
+      },
+      async executeTakeFirstOrThrow() {
+        const hit = await q.executeTakeFirst();
+        if (!hit) throw new Error("linha ausente no fake");
+        return hit;
       },
     };
     return q;
@@ -163,6 +174,8 @@ function fakeAuthDb(row: {
   const db = {
     selectFrom: (t: string) => table(t),
     updateTable: (t: string) => table(t),
+    // Lock de transação por usuário (`pg_advisory_xact_lock`): no fake, no-op.
+    selectNoFrom: () => ({ execute: async () => [] }),
     insertInto: (t: string) => ({
       values(v: Omit<SessionRow, "created_at" | "revoked_at" | "replaced_by">) {
         return {
@@ -363,6 +376,95 @@ describe("/api/account/avatar", () => {
 
     expect(response.status).toBe(400);
     expect(response.body).toMatchObject({ error: "invalid_avatar" });
+  });
+});
+
+// Sessão de refresh encerrada por logout e a troca de avatar depois dele: a sessão
+// de acesso ainda vale 15 min, então o avatar precisa responder SEM reabrir o refresh.
+describe("avatar e logout com cadeia de refresh", () => {
+  const PROFILE = {
+    id: "user-1",
+    email: "user@example.com",
+    name: "Pessoa",
+    avatar: null,
+    role: "user" as const,
+    role_version: 1,
+  };
+  const SUCESSOR = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+  const accessToken = () =>
+    jwt.sign({ sub: "user-1", email: "user@example.com", name: "Pessoa", role: "user", role_version: 1 }, env.JWT_SECRET, {
+      algorithm: "HS256",
+      expiresIn: "15m",
+    });
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)]);
+
+  beforeEach(() => {
+    process.env.JWT_SECRET = env.JWT_SECRET;
+    mediaState.forceConfigured = true;
+  });
+
+  afterEach(() => {
+    process.env.JWT_SECRET = originalSecret;
+    mediaState.forceConfigured = null;
+  });
+
+  it("avatar com sessão de refresh ativa reemite os dois cookies (caminho feliz)", async () => {
+    const sessions = [activeSession()];
+    const app = createApp(env, fakeAuthDb(PROFILE, sessions));
+
+    const response = await request(app)
+      .patch("/api/account/avatar")
+      .set("Origin", "https://accounts.artificiorpg.com")
+      .set("Cookie", [`artificio_session=${accessToken()}`, `artificio_refresh=${refreshToken("user")}`])
+      .attach("file", png, { filename: "ok.png", contentType: "image/png" });
+
+    expect(response.status).toBe(200);
+    expect(String(response.headers["set-cookie"] ?? "")).toContain("artificio_refresh=");
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0]!.revoked_at).not.toBeNull();
+  });
+
+  it("avatar depois do logout responde 200 sem cookies e não cria sessão nova", async () => {
+    const encerrada = { ...activeSession(), revoked_at: new Date(Date.now() - 60_000) };
+    const sessions = [encerrada];
+    const app = createApp(env, fakeAuthDb(PROFILE, sessions));
+
+    const response = await request(app)
+      .patch("/api/account/avatar")
+      .set("Origin", "https://accounts.artificiorpg.com")
+      .set("Cookie", [`artificio_session=${accessToken()}`, `artificio_refresh=${refreshToken("user")}`])
+      .attach("file", png, { filename: "ok.png", contentType: "image/png" });
+
+    expect(response.status).toBe(200);
+    expect(response.headers["set-cookie"]).toBeUndefined();
+    expect(sessions).toHaveLength(1);
+  });
+
+  it("logout revoga o refresh atual e o sucessor da rotação que ganhou a corrida", async () => {
+    const rotacionada = { ...activeSession(), revoked_at: new Date(Date.now() - 1_000), replaced_by: SUCESSOR };
+    const sucessora = { ...activeSession(SUCESSOR) };
+    const sessions = [rotacionada, sucessora];
+    const app = createApp(env, fakeAuthDb(PROFILE, sessions));
+
+    await request(app)
+      .post("/api/auth/logout")
+      .set("Origin", "https://accounts.artificiorpg.com")
+      .set("Cookie", [`artificio_refresh=${refreshToken("user")}`])
+      .expect(204);
+
+    expect(sessions[1]!.revoked_at).not.toBeNull();
+  });
+
+  it("logout com cookie ausente responde 204 sem tocar no banco", async () => {
+    const sessions = [activeSession()];
+    const app = createApp(env, fakeAuthDb(PROFILE, sessions));
+
+    await request(app)
+      .post("/api/auth/logout")
+      .set("Origin", "https://accounts.artificiorpg.com")
+      .expect(204);
+
+    expect(sessions[0]!.revoked_at).toBeNull();
   });
 });
 

@@ -36,7 +36,8 @@ DO $$
 BEGIN
   IF (
     SELECT count(*) FROM information_schema.columns
-    WHERE table_name = 'refresh_sessions'
+    WHERE table_schema = current_schema()
+      AND table_name = 'refresh_sessions'
       AND column_name IN ('jti', 'user_id', 'created_at', 'expires_at', 'revoked_at', 'replaced_by')
   ) <> 6 THEN
     RAISE EXCEPTION 'Migration failed: refresh_sessions incompleta';

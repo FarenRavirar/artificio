@@ -417,18 +417,22 @@ export function createApp(env: AccountsEnv, db: Kysely<Database>): express.Expre
       // isto a foto nova só apareceria no próximo login, e o usuário veria a
       // antiga logo após trocá-la. O refresh anterior é revogado: o par novo
       // substitui o antigo, e um cookie copiado não sobrevive à troca.
+      // Sem sessão de refresh ativa (logout, expirada, ausente) não há substituto:
+      // a resposta sai sem cookies, senão o avatar reabriria a sessão encerrada.
       const previous = verifyRefreshToken(readCookie(req, refreshCookieName) ?? "", env);
       const replacement = await replaceRefreshSession(
         db,
         previous && previous.user.id === user.id ? previous.jti : null,
         user.id,
       );
-      setSessionCookies(
-        res,
-        env,
-        signAccessToken(user, env),
-        signRefreshToken(user, env, replacement.jti),
-      );
+      if (replacement) {
+        setSessionCookies(
+          res,
+          env,
+          signAccessToken(user, env),
+          signRefreshToken(user, env, replacement.jti),
+        );
+      }
       res.json({ user });
     } catch (error) {
       next(error);
@@ -498,7 +502,7 @@ export function createApp(env: AccountsEnv, db: Kysely<Database>): express.Expre
   app.post("/api/auth/logout", async (req, res, next) => {
     try {
       const current = verifyRefreshToken(readCookie(req, refreshCookieName) ?? "", env);
-      if (current) await revokeRefreshSession(db, current.jti);
+      if (current) await revokeRefreshSession(db, current.user.id, current.jti);
     } catch (error) {
       next(error);
       return;
