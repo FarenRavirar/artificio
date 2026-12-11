@@ -6,6 +6,18 @@ import type { Database } from "./db.js";
 // o `maxAge` do cookie `artificio_refresh` (cookies.ts).
 export const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+// Janela de corrida benigna na rotação. Dois componentes montando juntos (Header e
+// NotificationBell, via `useSession()` em packages/auth) apresentam o mesmo refresh
+// em paralelo; o segundo chega depois que o primeiro já rotacionou. Padrão
+// estabelecido: Auth0 chama de "leeway" / "rotation overlap period" — dentro dela,
+// o reuso não aciona a detecção de violação e não revoga nada (default desligado
+// no Auth0; aqui ligado de propósito, por ser o próprio cliente que corre).
+// RFC 9700 §4.14.2 manda revogar a cadeia em reuso; a janela é a exceção
+// explícita para corrida, e fora dela o reuso segue derrubando tudo.
+// 10 s é escolha de projeto, não medida: cobre a diferença entre dois mounts na
+// mesma página. Se medição em produção mostrar corrida acima disso, ajustar aqui.
+export const REUSE_WINDOW_MS = 10_000;
+
 /** Cria uma sessão de refresh ativa e devolve o `jti` a ser assinado no token. */
 export async function createRefreshSession(
   db: Kysely<Database>,
@@ -13,16 +25,25 @@ export async function createRefreshSession(
 ): Promise<{ jti: string; expiresAt: Date }> {
   const jti = randomUUID();
   const expiresAt = new Date(Date.now() + REFRESH_TTL_MS);
+  await insertSession(db, jti, userId, expiresAt);
+  return { jti, expiresAt };
+}
+
+async function insertSession(
+  db: Kysely<Database>,
+  jti: string,
+  userId: string,
+  expiresAt: Date,
+): Promise<void> {
   await db
     .insertInto("refresh_sessions")
     .values({ jti, user_id: userId, expires_at: expiresAt })
     .execute();
-  return { jti, expiresAt };
 }
 
 /**
- * Revoga um `jti` ativo. Idempotente: chamar de novo não muda nada.
- * Usado pelo logout e pela troca de avatar, que reemite o par de cookies.
+ * Revoga um `jti` ativo, sem substituto. Idempotente. Usado pelo logout: o
+ * `replaced_by` fica NULL, então reuso depois do logout continua derrubando a cadeia.
  */
 export async function revokeRefreshSession(db: Kysely<Database>, jti: string): Promise<void> {
   await db
@@ -33,22 +54,28 @@ export async function revokeRefreshSession(db: Kysely<Database>, jti: string): P
     .execute();
 }
 
+export type ClaimResult = "claimed" | "benign" | "reuse" | "invalid";
+
 /**
- * Consome o `jti` na rotação do refresh. O UPDATE condicional é a reivindicação:
- * dois refresh concorrentes com o mesmo `jti` não podem vencer os dois.
+ * Consome o `jti` na rotação. O UPDATE condicional é a reivindicação: sob
+ * READ COMMITTED, o segundo UPDATE concorrente espera o primeiro commitar, reavalia
+ * `revoked_at IS NULL`, não casa, e cai no SELECT.
  *
- * - `claimed`: jti ativo, do usuário, não expirado; agora revogado.
- * - `reuse`: jti do usuário já revogado; quem apresentou pode ser cópia roubada.
+ * - `claimed`: ativo, do usuário, não expirado; agora revogado e com `replaced_by`.
+ * - `benign`: já rotacionado (tem substituto) há no máximo REUSE_WINDOW_MS.
+ * - `reuse`: já revogado fora da janela, ou revogado sem substituto (logout).
  * - `invalid`: desconhecido, expirado ou de outro usuário.
  */
 export async function claimRefreshSession(
   db: Kysely<Database>,
   jti: string,
   userId: string,
-): Promise<"claimed" | "reuse" | "invalid"> {
+  successorJti: string,
+  now: number = Date.now(),
+): Promise<ClaimResult> {
   const claimed = await db
     .updateTable("refresh_sessions")
-    .set({ revoked_at: sql<Date>`now()` })
+    .set({ revoked_at: sql<Date>`now()`, replaced_by: successorJti })
     .where("jti", "=", jti)
     .where("user_id", "=", userId)
     .where("revoked_at", "is", null)
@@ -59,14 +86,17 @@ export async function claimRefreshSession(
 
   const row = await db
     .selectFrom("refresh_sessions")
-    .select(["user_id", "revoked_at"])
+    .select(["user_id", "revoked_at", "replaced_by"])
     .where("jti", "=", jti)
     .executeTakeFirst();
-  if (row && row.user_id === userId && row.revoked_at !== null) return "reuse";
-  return "invalid";
+  if (!row || row.user_id !== userId || row.revoked_at === null) return "invalid";
+
+  const dentroDaJanela = now - row.revoked_at.getTime() <= REUSE_WINDOW_MS;
+  if (row.replaced_by !== null && dentroDaJanela) return "benign";
+  return "reuse";
 }
 
-/** Derruba todas as sessões de refresh ativas do usuário (reuso detectado). */
+/** Derruba todas as sessões de refresh ativas do usuário (reuso fora da janela). */
 export async function revokeAllUserSessions(db: Kysely<Database>, userId: string): Promise<void> {
   await db
     .updateTable("refresh_sessions")
@@ -74,4 +104,86 @@ export async function revokeAllUserSessions(db: Kysely<Database>, userId: string
     .where("user_id", "=", userId)
     .where("revoked_at", "is", null)
     .execute();
+}
+
+export type RotationOutcome<U> =
+  | { kind: "rotated"; user: U; jti: string; expiresAt: Date }
+  | { kind: "benign"; user: U }
+  | { kind: "reuse" }
+  | { kind: "invalid" }
+  | { kind: "no_user" };
+
+/**
+ * Rotação completa do refresh, numa transação só (P2 da revisão do PR #388):
+ * claim do jti, leitura do usuário e criação do substituto. Se qualquer passo
+ * falhar, a transação faz rollback: o jti volta a ativo e o cliente pode tentar de
+ * novo, sem ficar com um refresh revogado e sem sucessor.
+ *
+ * Reuso fora da janela revoga todas as sessões do usuário, fora da transação
+ * (a revogação precisa persistir mesmo quando a rotação não aconteceu).
+ */
+export async function rotateRefreshSession<U>(
+  db: Kysely<Database>,
+  input: {
+    jti: string;
+    userId: string;
+    loadUser: (conn: Kysely<Database>, userId: string) => Promise<U | null>;
+    now?: number;
+  },
+): Promise<RotationOutcome<U>> {
+  const now = input.now ?? Date.now();
+  const successorJti = randomUUID();
+  const expiresAt = new Date(now + REFRESH_TTL_MS);
+
+  const tx = await db.transaction().execute(async (trx) => {
+    const claim = await claimRefreshSession(trx, input.jti, input.userId, successorJti, now);
+    if (claim !== "claimed") return { claim, user: null as U | null };
+    const user = await input.loadUser(trx, input.userId);
+    if (!user) return { claim, user: null };
+    await insertSession(trx, successorJti, input.userId, expiresAt);
+    return { claim, user };
+  });
+
+  if (tx.claim === "claimed") {
+    if (!tx.user) return { kind: "no_user" };
+    return { kind: "rotated", user: tx.user, jti: successorJti, expiresAt };
+  }
+  if (tx.claim === "benign") {
+    const user = await input.loadUser(db, input.userId);
+    if (!user) return { kind: "no_user" };
+    return { kind: "benign", user };
+  }
+  if (tx.claim === "reuse") {
+    await revokeAllUserSessions(db, input.userId);
+    return { kind: "reuse" };
+  }
+  return { kind: "invalid" };
+}
+
+/**
+ * Troca de cookie sem rotação de cadeia (troca de avatar): revoga o `jti` anterior
+ * (se for do usuário) com `replaced_by` apontando para o novo, e cria o novo, na
+ * mesma transação. Antes eram duas escritas soltas: falha entre elas deixava o
+ * jti anterior revogado sem substituto (reuso indevido no próximo refresh).
+ */
+export async function replaceRefreshSession(
+  db: Kysely<Database>,
+  previousJti: string | null,
+  userId: string,
+): Promise<{ jti: string; expiresAt: Date }> {
+  const jti = randomUUID();
+  const expiresAt = new Date(Date.now() + REFRESH_TTL_MS);
+  await db.transaction().execute(async (trx) => {
+    if (previousJti) {
+      await trx
+        .updateTable("refresh_sessions")
+        .set({ revoked_at: sql<Date>`now()`, replaced_by: jti })
+        .where("jti", "=", previousJti)
+        .where("user_id", "=", userId)
+        .where("revoked_at", "is", null)
+        .execute();
+    }
+    await insertSession(trx, jti, userId, expiresAt);
+  });
+  return { jti, expiresAt };
 }

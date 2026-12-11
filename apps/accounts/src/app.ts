@@ -21,10 +21,10 @@ import type { AccountsEnv } from "./env.js";
 import { createGoogleClient, readGoogleProfile } from "./google.js";
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from "./tokens.js";
 import {
-  claimRefreshSession,
   createRefreshSession,
-  revokeAllUserSessions,
+  replaceRefreshSession,
   revokeRefreshSession,
+  rotateRefreshSession,
 } from "./refreshSessions.js";
 import { destroyAssetResult, isConfigured as isMediaConfigured, uploadBuffer } from "@artificio/media";
 import {
@@ -418,15 +418,16 @@ export function createApp(env: AccountsEnv, db: Kysely<Database>): express.Expre
       // antiga logo após trocá-la. O refresh anterior é revogado: o par novo
       // substitui o antigo, e um cookie copiado não sobrevive à troca.
       const previous = verifyRefreshToken(readCookie(req, refreshCookieName) ?? "", env);
-      if (previous && previous.user.id === user.id) {
-        await revokeRefreshSession(db, previous.jti);
-      }
-      const newSession = await createRefreshSession(db, user.id);
+      const replacement = await replaceRefreshSession(
+        db,
+        previous && previous.user.id === user.id ? previous.jti : null,
+        user.id,
+      );
       setSessionCookies(
         res,
         env,
         signAccessToken(user, env),
-        signRefreshToken(user, env, newSession.jti),
+        signRefreshToken(user, env, replacement.jti),
       );
       res.json({ user });
     } catch (error) {
@@ -516,36 +517,34 @@ export function createApp(env: AccountsEnv, db: Kysely<Database>): express.Expre
     }
 
     try {
-      // Rotação: o jti apresentado é consumido. Reuso de jti já revogado derruba
-      // todas as sessões do usuário (cópia roubada do refresh); jti desconhecido,
-      // expirado ou de outro usuário só recusa.
-      const outcome = await claimRefreshSession(db, verified.jti, verified.user.id);
-      if (outcome === "reuse") {
-        await revokeAllUserSessions(db, verified.user.id);
-      }
-      if (outcome !== "claimed") {
-        clearSessionCookies(res, env);
-        res.status(401).json({ error: "unauthorized" });
+      // Rotação numa transação só (refreshSessions.ts): claim do jti, leitura do
+      // usuário e criação do substituto. Spec 090 T1.2: papel e perfil vêm do banco.
+      const outcome = await rotateRefreshSession(db, {
+        jti: verified.jti,
+        userId: verified.user.id,
+        loadUser: (conn, userId) => findAuthUserById(conn, userId),
+      });
+
+      if (outcome.kind === "rotated") {
+        setSessionCookies(
+          res,
+          env,
+          signAccessToken(outcome.user, env),
+          signRefreshToken(outcome.user, env, outcome.jti),
+        );
+        res.json({ user: outcome.user });
         return;
       }
-
-      // Spec 090 T1.2: o refresh é a fronteira de reidratação. Papel, perfil e
-      // roleVersion vêm do banco; claim antiga só autentica o ID da sessão.
-      const user = await findAuthUserById(db, verified.user.id);
-      if (!user) {
-        clearSessionCookies(res, env);
-        res.status(401).json({ error: "unauthorized" });
+      if (outcome.kind === "benign") {
+        // Corrida benigna (mesmo refresh apresentado em paralelo logo após a rotação):
+        // responde a sessão, sem emitir cookies nem limpar os existentes. O par vencedor
+        // é o que o navegador guarda; limpar aqui apagaria o cookie recém-emitido.
+        res.json({ user: outcome.user });
         return;
       }
-
-      const session = await createRefreshSession(db, user.id);
-      setSessionCookies(
-        res,
-        env,
-        signAccessToken(user, env),
-        signRefreshToken(user, env, session.jti),
-      );
-      res.json({ user });
+      // reuse (já revogado fora da janela), invalid, no_user: sessão não vale.
+      clearSessionCookies(res, env);
+      res.status(401).json({ error: "unauthorized" });
     } catch (error) {
       next(error);
     }

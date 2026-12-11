@@ -108,6 +108,7 @@ type SessionRow = {
   created_at: Date;
   expires_at: Date;
   revoked_at: Date | null;
+  replaced_by: string | null;
 };
 
 const SESSION_JTI = "7d3c1e2a-4b5f-4c8d-9e0f-1a2b3c4d5e6f";
@@ -159,21 +160,24 @@ function fakeAuthDb(row: {
     };
     return q;
   };
-  return {
+  const db = {
     selectFrom: (t: string) => table(t),
     updateTable: (t: string) => table(t),
     insertInto: (t: string) => ({
-      values(v: Omit<SessionRow, "created_at" | "revoked_at">) {
+      values(v: Omit<SessionRow, "created_at" | "revoked_at" | "replaced_by">) {
         return {
           async execute() {
             if (t !== "refresh_sessions") throw new Error("insert inesperado: " + t);
-            sessions.push({ ...v, created_at: now(), revoked_at: null });
+            sessions.push({ replaced_by: null, ...v, created_at: now(), revoked_at: null });
             return [];
           },
         };
       },
     }),
-  } as never;
+    // Sem rollback aqui: o isolamento transacional é testado em refreshSessions.test.ts.
+    transaction: () => ({ execute: async (cb: (trx: unknown) => Promise<unknown>) => cb(db) }),
+  };
+  return db as never;
 }
 
 function refreshToken(role: "user" | "moderator" | "admin", jti: string = SESSION_JTI) {
@@ -198,6 +202,7 @@ function activeSession(jti: string = SESSION_JTI): SessionRow {
     created_at: new Date(),
     expires_at: new Date(Date.now() + 7 * 24 * 3600_000),
     revoked_at: null,
+    replaced_by: null,
   };
 }
 
@@ -627,7 +632,7 @@ describe("/api/auth/refresh", () => {
     expect(sessions[1]).toMatchObject({ user_id: "user-1", revoked_at: null });
   });
 
-  it("reuse of a revoked jti revokes every active session of the user", async () => {
+  it("reuse of a revoked jti outside the window revokes every active session of the user", async () => {
     const sessions = [activeSession(), activeSession(OTHER_JTI)];
     const app = createApp(env, fakeAuthDb({
       id: "user-1", email: "user@example.com", name: "Pessoa", avatar: null, role: "user", role_version: 1,
@@ -637,7 +642,8 @@ describe("/api/auth/refresh", () => {
       .get("/api/auth/refresh")
       .set("Cookie", [`artificio_refresh=${refreshToken("user")}`])
       .expect(200);
-    // Segunda apresentação do mesmo refresh: cópia roubada.
+    // Fora da janela de corrida (REUSE_WINDOW_MS): cópia roubada do refresh.
+    sessions[0]!.revoked_at = new Date(Date.now() - 60_000);
     await request(app)
       .get("/api/auth/refresh")
       .set("Cookie", [`artificio_refresh=${refreshToken("user")}`])
@@ -645,6 +651,27 @@ describe("/api/auth/refresh", () => {
 
     const ativas = sessions.filter((r) => r.revoked_at === null);
     expect(ativas).toHaveLength(0);
+  });
+
+  it("benign race: a second refresh inside the window gets the session without cookies or revocation", async () => {
+    const sessions = [activeSession()];
+    const app = createApp(env, fakeAuthDb({
+      id: "user-1", email: "user@example.com", name: "Pessoa", avatar: null, role: "user", role_version: 1,
+    }, sessions));
+
+    await request(app)
+      .get("/api/auth/refresh")
+      .set("Cookie", [`artificio_refresh=${refreshToken("user")}`])
+      .expect(200);
+    // Mesmo refresh, em paralelo, logo depois da rotação.
+    const segundo = await request(app)
+      .get("/api/auth/refresh")
+      .set("Cookie", [`artificio_refresh=${refreshToken("user")}`])
+      .expect(200);
+
+    expect(segundo.body.user).toMatchObject({ id: "user-1" });
+    expect(segundo.headers["set-cookie"]).toBeUndefined();
+    expect(sessions.filter((r) => r.revoked_at === null)).toHaveLength(1);
   });
 
   it("refresh of a session revoked by logout is rejected", async () => {

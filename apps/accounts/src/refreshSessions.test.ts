@@ -4,18 +4,20 @@ import type { Database, RefreshSessionRow } from "./db.js";
 import {
   claimRefreshSession,
   createRefreshSession,
+  replaceRefreshSession,
+  REUSE_WINDOW_MS,
   revokeAllUserSessions,
   revokeRefreshSession,
+  rotateRefreshSession,
 } from "./refreshSessions.js";
 
 // Fake in-memory do subconjunto de Kysely usado por refreshSessions.ts:
-// insertInto/values, updateTable/set/where/returning, selectFrom/select/where.
+// insertInto/values, updateTable/set/where/returning, selectFrom/select/where,
+// transaction/execute (com rollback do estado se o callback lançar).
 // Valores `sql\`now()\`` viram o instante atual. Não prova o SQL real: isso fica
 // no teste de integração (refreshSessions.integration.test.ts), que precisa de
 // COMMUNITY_TEST_DATABASE_URL.
-// Linha como o fake a guarda: created_at é sempre preenchido (Generated só afeta o insert).
 type Row = Omit<RefreshSessionRow, "created_at"> & { created_at: Date };
-
 type Op = "=" | "is" | ">";
 type Filter = { col: keyof Row; op: Op; value: unknown };
 
@@ -23,7 +25,7 @@ const isNowMarker = (v: unknown) => typeof v === "object" && v !== null && !(v i
 const resolve = (v: unknown): unknown => (isNowMarker(v) ? new Date() : v);
 
 function fakeSessionDb(initial: Row[] = []) {
-  const rows = initial.map((r) => ({ ...r }));
+  let rows = initial.map((r) => ({ ...r }));
 
   const matches = (row: Row, filters: Filter[]) =>
     filters.every((f) => {
@@ -88,10 +90,10 @@ function fakeSessionDb(initial: Row[] = []) {
     insertInto(table: string) {
       expect(table).toBe("refresh_sessions");
       return {
-        values(v: Omit<Row, "created_at" | "revoked_at">) {
+        values(v: Omit<Row, "created_at" | "revoked_at" | "replaced_by"> & { replaced_by?: string | null }) {
           return {
             async execute() {
-              rows.push({ ...v, created_at: new Date(), revoked_at: null });
+              rows.push({ replaced_by: null, ...v, created_at: new Date(), revoked_at: null });
               return [];
             },
           };
@@ -100,91 +102,238 @@ function fakeSessionDb(initial: Row[] = []) {
     },
     updateTable: builder,
     selectFrom: builder,
+    transaction() {
+      return {
+        async execute<T>(cb: (trx: unknown) => Promise<T>): Promise<T> {
+          const snapshot = rows.map((r) => ({ ...r }));
+          try {
+            return await cb(db);
+          } catch (error) {
+            rows = snapshot;
+            throw error;
+          }
+        },
+      };
+    },
   };
 
-  return { db: db as unknown as Kysely<Database>, rows };
+  return {
+    db: db as unknown as Kysely<Database>,
+    get rows() {
+      return rows;
+    },
+  };
 }
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
 const JTI = "7d3c1e2a-4b5f-4c8d-9e0f-1a2b3c4d5e6f";
+const SUCESSOR = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 const LATER = new Date(Date.now() + 3600_000);
 const PAST = new Date(Date.now() - 3600_000);
 
 function active(over: Partial<Row> = {}): Row {
-  return { jti: JTI, user_id: USER, created_at: new Date(), expires_at: LATER, revoked_at: null, ...over };
+  return { jti: JTI, user_id: USER, created_at: new Date(), expires_at: LATER, revoked_at: null, replaced_by: null, ...over };
 }
+
+const agora = () => Date.now();
+const ha = (ms: number) => new Date(agora() - ms);
 
 describe("refresh_sessions — criação e revogação", () => {
   it("createRefreshSession grava sessão ativa com jti UUID e validade de 7 dias", async () => {
-    const { db, rows } = fakeSessionDb();
+    const fake = fakeSessionDb();
 
-    const created = await createRefreshSession(db, USER);
+    const created = await createRefreshSession(fake.db, USER);
 
     expect(created.jti).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ jti: created.jti, user_id: USER, revoked_at: null });
+    expect(fake.rows).toHaveLength(1);
+    expect(fake.rows[0]).toMatchObject({ jti: created.jti, user_id: USER, revoked_at: null });
     const dias = (created.expiresAt.getTime() - Date.now()) / (24 * 3600_000);
     expect(dias).toBeGreaterThan(6.99);
     expect(dias).toBeLessThanOrEqual(7);
   });
 
   it("revokeRefreshSession é idempotente e não reabre sessão", async () => {
-    const { db, rows } = fakeSessionDb([active()]);
+    const fake = fakeSessionDb([active()]);
 
-    await revokeRefreshSession(db, JTI);
-    const primeiraRevogacao = rows[0]!.revoked_at;
-    await revokeRefreshSession(db, JTI);
+    await revokeRefreshSession(fake.db, JTI);
+    const primeira = fake.rows[0]!.revoked_at;
+    await revokeRefreshSession(fake.db, JTI);
 
-    expect(primeiraRevogacao).toBeInstanceOf(Date);
-    expect(rows[0]!.revoked_at).toBe(primeiraRevogacao);
+    expect(primeira).toBeInstanceOf(Date);
+    expect(fake.rows[0]!.revoked_at).toBe(primeira);
   });
 
   it("revokeAllUserSessions derruba só as sessões ativas do usuário", async () => {
-    const { db, rows } = fakeSessionDb([
+    const fake = fakeSessionDb([
       active({ jti: "a0000000-0000-4000-8000-000000000001" }),
       active({ jti: "a0000000-0000-4000-8000-000000000002" }),
       active({ jti: "b0000000-0000-4000-8000-000000000003", user_id: OTHER }),
     ]);
 
-    await revokeAllUserSessions(db, USER);
+    await revokeAllUserSessions(fake.db, USER);
 
-    expect(rows.map((r) => r.revoked_at !== null)).toEqual([true, true, false]);
+    expect(fake.rows.map((r) => r.revoked_at !== null)).toEqual([true, true, false]);
   });
 });
 
-describe("refresh_sessions — rotação (claimRefreshSession)", () => {
-  it("jti ativo do usuário é reivindicado uma vez", async () => {
-    const { db, rows } = fakeSessionDb([active()]);
+describe("claimRefreshSession — classificação", () => {
+  it("jti ativo do usuário é reivindicado e recebe o substituto", async () => {
+    const fake = fakeSessionDb([active()]);
 
-    expect(await claimRefreshSession(db, JTI, USER)).toBe("claimed");
-    expect(rows[0]!.revoked_at).toBeInstanceOf(Date);
+    expect(await claimRefreshSession(fake.db, JTI, USER, SUCESSOR)).toBe("claimed");
+    expect(fake.rows[0]).toMatchObject({ revoked_at: expect.any(Date), replaced_by: SUCESSOR });
   });
 
-  it("segundo uso do mesmo jti é reuso (cópia do refresh)", async () => {
-    const { db } = fakeSessionDb([active()]);
+  it("corrida dentro da janela: reuso de jti já substituído é benigno e não muda nada", async () => {
+    const fake = fakeSessionDb([active({ revoked_at: ha(2_000), replaced_by: SUCESSOR })]);
 
-    expect(await claimRefreshSession(db, JTI, USER)).toBe("claimed");
-    expect(await claimRefreshSession(db, JTI, USER)).toBe("reuse");
+    expect(await claimRefreshSession(fake.db, JTI, USER, "c0000000-0000-4000-8000-000000000009")).toBe("benign");
+    expect(fake.rows[0]!.replaced_by).toBe(SUCESSOR);
+  });
+
+  it("reuso fora da janela é reuso (derruba a cadeia)", async () => {
+    const fake = fakeSessionDb([active({ revoked_at: ha(REUSE_WINDOW_MS + 5_000), replaced_by: SUCESSOR })]);
+
+    expect(await claimRefreshSession(fake.db, JTI, USER, "c0000000-0000-4000-8000-000000000009")).toBe("reuse");
+  });
+
+  it("revogado por logout (sem substituto) é reuso mesmo dentro da janela", async () => {
+    const fake = fakeSessionDb([active({ revoked_at: ha(1_000), replaced_by: null })]);
+
+    expect(await claimRefreshSession(fake.db, JTI, USER, SUCESSOR)).toBe("reuse");
   });
 
   it("jti desconhecido é inválido, não reuso", async () => {
-    const { db } = fakeSessionDb([]);
+    const fake = fakeSessionDb([]);
 
-    expect(await claimRefreshSession(db, JTI, USER)).toBe("invalid");
+    expect(await claimRefreshSession(fake.db, JTI, USER, SUCESSOR)).toBe("invalid");
   });
 
   it("jti expirado e não revogado é inválido e não é reivindicado", async () => {
-    const { db, rows } = fakeSessionDb([active({ expires_at: PAST })]);
+    const fake = fakeSessionDb([active({ expires_at: PAST })]);
 
-    expect(await claimRefreshSession(db, JTI, USER)).toBe("invalid");
-    expect(rows[0]!.revoked_at).toBeNull();
+    expect(await claimRefreshSession(fake.db, JTI, USER, SUCESSOR)).toBe("invalid");
+    expect(fake.rows[0]!.revoked_at).toBeNull();
   });
 
   it("jti de outro usuário é inválido e não revoga nada", async () => {
-    const { db, rows } = fakeSessionDb([active({ user_id: OTHER })]);
+    const fake = fakeSessionDb([active({ user_id: OTHER })]);
 
-    expect(await claimRefreshSession(db, JTI, USER)).toBe("invalid");
-    expect(rows[0]!.revoked_at).toBeNull();
+    expect(await claimRefreshSession(fake.db, JTI, USER, SUCESSOR)).toBe("invalid");
+    expect(fake.rows[0]!.revoked_at).toBeNull();
+  });
+});
+
+describe("rotateRefreshSession — transação única (P2) e corrida (P1)", () => {
+  const usuario = { id: USER, name: "Pessoa" };
+  const carregar = async () => usuario;
+
+  it("rotação: consome o jti, cria o substituto e devolve o usuário", async () => {
+    const fake = fakeSessionDb([active()]);
+
+    const out = await rotateRefreshSession(fake.db, { jti: JTI, userId: USER, loadUser: carregar });
+
+    expect(out.kind).toBe("rotated");
+    if (out.kind !== "rotated") throw new Error("esperado rotated");
+    expect(out.user).toEqual(usuario);
+    expect(fake.rows).toHaveLength(2);
+    expect(fake.rows[0]).toMatchObject({ jti: JTI, replaced_by: out.jti });
+    expect(fake.rows[1]).toMatchObject({ jti: out.jti, user_id: USER, revoked_at: null });
+  });
+
+  it("falha depois do claim (leitura do usuário lança): rollback, jti continua ativo, sem sucessor", async () => {
+    const fake = fakeSessionDb([active()]);
+    const quebra = async () => {
+      throw new Error("db transitório");
+    };
+
+    await expect(
+      rotateRefreshSession(fake.db, { jti: JTI, userId: USER, loadUser: quebra }),
+    ).rejects.toThrow("db transitório");
+
+    expect(fake.rows).toHaveLength(1);
+    expect(fake.rows[0]).toMatchObject({ jti: JTI, revoked_at: null, replaced_by: null });
+  });
+
+  it("falha na criação do substituto: rollback também desfaz o claim", async () => {
+    const fake = fakeSessionDb([active()]);
+    // Simula falha do INSERT do sucessor trocando o insertInto por um que lança.
+    const db = fake.db as unknown as { insertInto: () => unknown };
+    const original = db.insertInto;
+    db.insertInto = () => ({
+      values: () => ({ execute: async () => { throw new Error("insert falhou"); } }),
+    });
+
+    await expect(
+      rotateRefreshSession(fake.db, { jti: JTI, userId: USER, loadUser: carregar }),
+    ).rejects.toThrow("insert falhou");
+    db.insertInto = original;
+
+    expect(fake.rows[0]).toMatchObject({ revoked_at: null, replaced_by: null });
+    expect(fake.rows).toHaveLength(1);
+  });
+
+  it("corrida dentro da janela: benign, carrega o usuário, sem revogar a cadeia nem criar sucessor", async () => {
+    const fake = fakeSessionDb([active({ revoked_at: ha(2_000), replaced_by: SUCESSOR })]);
+
+    const out = await rotateRefreshSession(fake.db, { jti: JTI, userId: USER, loadUser: carregar });
+
+    expect(out).toEqual({ kind: "benign", user: usuario });
+    expect(fake.rows).toHaveLength(1);
+    expect(fake.rows.every((r) => r.revoked_at !== null)).toBe(true);
+    expect(fake.rows[0]!.replaced_by).toBe(SUCESSOR);
+  });
+
+  it("reuso fora da janela: reuse e derruba todas as sessões ativas do usuário", async () => {
+    const fake = fakeSessionDb([
+      active({ revoked_at: ha(REUSE_WINDOW_MS + 5_000), replaced_by: SUCESSOR }),
+      active({ jti: "e0000000-0000-4000-8000-000000000005", revoked_at: null }),
+    ]);
+
+    const out = await rotateRefreshSession(fake.db, { jti: JTI, userId: USER, loadUser: carregar });
+
+    expect(out).toEqual({ kind: "reuse" });
+    expect(fake.rows.every((r) => r.revoked_at !== null)).toBe(true);
+  });
+
+  it("usuário ausente depois do claim: no_user, claim mantido (jti consumido)", async () => {
+    const fake = fakeSessionDb([active()]);
+
+    const out = await rotateRefreshSession(fake.db, {
+      jti: JTI,
+      userId: USER,
+      loadUser: async () => null,
+    });
+
+    expect(out).toEqual({ kind: "no_user" });
+    expect(fake.rows[0]!.revoked_at).not.toBeNull();
+    expect(fake.rows).toHaveLength(1);
+  });
+});
+
+describe("replaceRefreshSession — troca de cookie (avatar)", () => {
+  it("revoga o anterior com replaced_by e cria o novo na mesma transação", async () => {
+    const fake = fakeSessionDb([active()]);
+
+    const novo = await replaceRefreshSession(fake.db, JTI, USER);
+
+    expect(fake.rows[0]).toMatchObject({ jti: JTI, replaced_by: novo.jti });
+    expect(fake.rows[0]!.revoked_at).toBeInstanceOf(Date);
+    expect(fake.rows[1]).toMatchObject({ jti: novo.jti, user_id: USER, revoked_at: null });
+  });
+
+  it("falha ao criar o novo: o anterior continua ativo (rollback)", async () => {
+    const fake = fakeSessionDb([active()]);
+    const db = fake.db as unknown as { insertInto: () => unknown };
+    const original = db.insertInto;
+    db.insertInto = () => ({
+      values: () => ({ execute: async () => { throw new Error("insert falhou"); } }),
+    });
+
+    await expect(replaceRefreshSession(fake.db, JTI, USER)).rejects.toThrow("insert falhou");
+    db.insertInto = original;
+
+    expect(fake.rows[0]).toMatchObject({ revoked_at: null, replaced_by: null });
   });
 });

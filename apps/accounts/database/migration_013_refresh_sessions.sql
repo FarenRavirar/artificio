@@ -21,7 +21,11 @@ CREATE TABLE IF NOT EXISTS refresh_sessions (
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   expires_at TIMESTAMPTZ NOT NULL,
-  revoked_at TIMESTAMPTZ NULL
+  revoked_at TIMESTAMPTZ NULL,
+  -- jti que substituiu esta sessão na rotação. Reuso dentro da janela de corrida
+  -- (REUSE_WINDOW_MS, refreshSessions.ts) só é benigno quando há substituto; logout
+  -- deixa NULL e reuso após logout continua derrubando a cadeia.
+  replaced_by UUID NULL
 );
 
 CREATE INDEX IF NOT EXISTS refresh_sessions_user_id_idx ON refresh_sessions (user_id);
@@ -33,8 +37,8 @@ BEGIN
   IF (
     SELECT count(*) FROM information_schema.columns
     WHERE table_name = 'refresh_sessions'
-      AND column_name IN ('jti', 'user_id', 'created_at', 'expires_at', 'revoked_at')
-  ) <> 5 THEN
+      AND column_name IN ('jti', 'user_id', 'created_at', 'expires_at', 'revoked_at', 'replaced_by')
+  ) <> 6 THEN
     RAISE EXCEPTION 'Migration failed: refresh_sessions incompleta';
   END IF;
 END $$;

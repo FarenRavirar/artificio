@@ -527,6 +527,7 @@ export interface RefreshSessionRow {
   created_at: Generated<Date>;
   expires_at: Date;
   revoked_at: Date | null;
+  replaced_by: string | null;
 }
 
 export interface Database {
