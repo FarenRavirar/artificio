@@ -5,9 +5,7 @@
 // og:description com atributo `content` antes de `property`.
 
 const rateLimiterWaitMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('../scraperRateLimiter', () => ({
-  ScraperRateLimiter: vi.fn().mockImplementation(function () { return { wait: rateLimiterWaitMock }; }),
-}));
+vi.mock('../scraperRateLimiter', async () => ({ ScraperRateLimiter: (await import('./scraperMocks')).construtorQueDevolve({ wait: rateLimiterWaitMock }) }));
 
 const fetchSimpleMock = vi.hoisted(() => vi.fn());
 vi.mock('./httpFetch', () => ({
@@ -16,14 +14,10 @@ vi.mock('./httpFetch', () => ({
 }));
 
 const patchrightFetchMock = vi.hoisted(() => vi.fn());
-vi.mock('../headlessEngine/patchrightClient', () => ({
-  PatchrightEngine: vi.fn().mockImplementation(function () { return { fetchRendered: patchrightFetchMock }; }),
-}));
+vi.mock('../headlessEngine/patchrightClient', async () => ({ PatchrightEngine: (await import('./scraperMocks')).construtorQueDevolve({ fetchRendered: patchrightFetchMock }) }));
 
 const camoufoxFetchMock = vi.hoisted(() => vi.fn());
-vi.mock('../headlessEngine/camoufoxClient', () => ({
-  CamoufoxEngine: vi.fn().mockImplementation(function () { return { fetchRendered: camoufoxFetchMock }; }),
-}));
+vi.mock('../headlessEngine/camoufoxClient', async () => ({ CamoufoxEngine: (await import('./scraperMocks')).construtorQueDevolve({ fetchRendered: camoufoxFetchMock }) }));
 
 import { ItchIoScraper } from './itchIoScraper';
 import { GrimoriosEDadosScraper } from './grimoriosEDadosScraper';

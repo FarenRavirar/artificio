@@ -4,9 +4,7 @@
 // <br/><small>por Autor · Descricao</small></span></a>.
 
 const rateLimiterWaitMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('../scraperRateLimiter', () => ({
-  ScraperRateLimiter: vi.fn().mockImplementation(function () { return { wait: rateLimiterWaitMock }; }),
-}));
+vi.mock('../scraperRateLimiter', async () => ({ ScraperRateLimiter: (await import('./scraperMocks')).construtorQueDevolve({ wait: rateLimiterWaitMock }) }));
 
 const fetchSimpleMock = vi.hoisted(() => vi.fn());
 vi.mock('./httpFetch', () => ({
