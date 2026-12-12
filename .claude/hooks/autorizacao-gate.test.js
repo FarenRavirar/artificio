@@ -59,6 +59,8 @@ const CASOS = [
   ['sudo reboot', 'vm-desligamento'],
   ['ssh faren sudo poweroff', 'vm-desligamento'],
   ['systemctl reboot', 'vm-desligamento'],
+  ['gh workflow run deploy.yml --ref dev', 'workflow-sem-aprovacao'],
+  ['gh pr merge 12 --squash', 'workflow-sem-aprovacao'],
 
   // --- BLOQUEIA: evasoes que as regras declarativas NAO pegam ---
   // Sao a razao de este hook existir; cada uma foi medida escapando em 2026-09-10.
@@ -88,6 +90,11 @@ const CASOS = [
   // --- PASSA: liberado pelo mantenedor em 2026-09-10 ---
   ['git push origin chore/101-governanca', null],
   ['gh pr create --base dev --title x', null],
+
+  // --- PASSA: rerun de job existente, pedido nominal do mantenedor (2026-12-11) ---
+  ['gh run rerun 123 --failed', null],
+  ['gh run rerun 123', null],
+  ['gh run rerun 123 --job 456', null],
 
   // --- PASSA: trabalho comum ---
   ['rtk rg "termo" apps packages', null],

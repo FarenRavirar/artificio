@@ -117,7 +117,10 @@ const REGRAS = [
   {
     nome: 'workflow-sem-aprovacao',
     decisao: 'ask',
-    test: /\bgh\s+(?:pr\s+merge|workflow\s+run|run\s+rerun)\b/,
+    // `gh run rerun` saiu daqui por pedido nominal do mantenedor (2026-12-11): re-executa
+    // job ja existente. A permissao fica restrita em settings.json e na lista de
+    // sessao-principal-so-orquestra.js. `gh run delete` nao e coberto por este gate.
+    test: /\bgh\s+(?:pr\s+merge|workflow\s+run)\b/,
     porque: 'AGENTS.md §Autorizacao: merge e disparo de workflow exigem aprovacao nominal.',
   },
   {
