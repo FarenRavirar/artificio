@@ -136,6 +136,27 @@ test('comando fora da lista é negado', () => {
   }
 });
 
+test('gh run rerun de job existente passa (id numérico, --failed, --job <id>)', () => {
+  for (const c of ['gh run rerun 123 --failed', 'gh run rerun 123', 'gh run rerun 123 --job 456', 'gh run rerun 123 --job 456 --failed']) {
+    assert.strictEqual(bash(c), null, c);
+  }
+});
+
+test('gh run delete, gh workflow run, gh pr merge e rerun fora do formato são negados', () => {
+  for (const c of [
+    'gh run delete 123',
+    'gh workflow run deploy.yml --ref dev',
+    'gh pr merge 12',
+    'gh run rerun abc --failed',
+    'gh run rerun 123 --log',
+    'gh run rerun 123 --failed; gh run delete 1',
+  ]) {
+    const r = bash(c);
+    assert.ok(r, c);
+    assert.ok(r.startsWith(PREFIXO), c);
+  }
+});
+
 test('PowerShell: leitura passa e o proibido é negado', () => {
   assert.strictEqual(ps('Get-ChildItem apps'), null);
   for (const c of [

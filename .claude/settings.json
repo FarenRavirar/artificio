@@ -29,7 +29,8 @@
       "Bash(ssh faren git log:*)",
       "Bash(ssh faren git diff:*)",
       "Bash(ssh faren systemctl status:*)",
-      "Bash(ssh faren journalctl:*)"
+      "Bash(ssh faren journalctl:*)",
+      "Bash(gh run rerun:*)"
     ],
     "deny": [
       "Bash(*shutdown*)",
@@ -51,7 +52,6 @@
       "Bash(git cherry-pick:*)",
       "Bash(gh pr merge:*)",
       "Bash(gh workflow run:*)",
-      "Bash(gh run rerun:*)",
       "Bash(*apt-get install*)",
       "Bash(*apt install*)",
       "Bash(*docker restart*)",
