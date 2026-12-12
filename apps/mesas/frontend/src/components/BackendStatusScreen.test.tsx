@@ -15,9 +15,12 @@ describe('BackendStatusScreen — temas light/dark', () => {
     render(<BackendStatusScreen status={status} />);
 
     const screenRoot = screen.getByText(text).parentElement?.parentElement;
-    expect(screenRoot).toHaveStyle({
-      backgroundColor: 'var(--surface)',
-      color: 'var(--fg)',
-    });
+    // Confere o estilo declarado, não o computado: o jsdom 31 resolve `var()` contra
+    // as propriedades definidas no documento, e o teste não define os tokens. Antes
+    // (jsdom 29) o computado devolvia a string `var(--…)`; agora devolve o fallback
+    // do navegador. O que a garantia de tema cobre é a declaração.
+    expect(screenRoot).toBeInstanceOf(HTMLElement);
+    expect((screenRoot as HTMLElement).style.backgroundColor).toBe('var(--surface)');
+    expect((screenRoot as HTMLElement).style.color).toBe('var(--fg)');
   });
 });

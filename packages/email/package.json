@@ -20,9 +20,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "resend": "^4.8.0"
+    "resend": "^6.43.1"
   },
   "devDependencies": {
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   }
 }
