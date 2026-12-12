@@ -69,7 +69,10 @@ function tirarAspas(v) {
 // campos `-f env="prod"` serem lidos) e colapsa espacos. O custo e a falha 1 de
 // volta — um `echo` ou `printf` que CITE um deploy de producao e barrado —, e esse
 // e o erro barato: bloqueia um comando inofensivo, nunca libera um deploy.
-const GH_RUN = /(?:^|[^\w-])gh\s+workflow\s+run\s+(\S+)/;
+// `gh` aceita `gh` e `gh.exe` (Windows, qualquer caixa), com ou sem caminho antes.
+// `normalizar` ja tirou as aspas, entao `"gh.exe"` e `"C:\...\gh.exe"` chegam como texto simples.
+// Achado do revisor (PR A): sem `(?:\.exe)?` o `gh.exe workflow run` de prod passava em silencio.
+const GH_RUN = /(?:^|[^\w-])gh(?:\.exe)?\s+workflow\s+run\s+(\S+)/i;
 
 function normalizar(cmd) {
   // Aspas somem sem virar espaco: `env="prod"` precisa continuar `env=prod`.
@@ -103,6 +106,76 @@ function analisarComando(cmd) {
   const ref = refM ? refM[2].replace(/^refs\/heads\//, '') : 'dev';
   const env = campos.env && campos.env !== 'default' ? campos.env : (ref === 'dev' ? 'beta' : 'prod');
   return env === 'prod' ? { modulo: campos.module } : null;
+}
+
+// Rerun de run de `deploy.yml` re-executa o deploy original, inclusive o de producao.
+// Decisao do mantenedor (2026-12-11): rerun de deploy PERGUNTA (`ask`), nunca libera
+// por padrao, e falha da consulta tambem pergunta. O workflow e lido do GitHub
+// (`gh run view`), nao do nome que o agente digita. Rerun de outro workflow (ex.: `ci`)
+// segue liberado.
+const RERUN = /(?:^|[^\w-])gh(?:\.exe)?\s+run\s+rerun\b/i;
+const RERUN_G = /(?:^|[^\w-])gh(?:\.exe)?\s+run\s+rerun\b([^;&|\n]*)/gi;
+const RUN_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+/;
+// Rerun pela API REST nao passa por `gh run rerun`: `gh api -X POST repos/o/r/actions/runs/<id>/rerun`,
+// `.../rerun-failed-jobs`, `.../actions/jobs/<id>/rerun`. Qualquer `gh api` com esse endpoint pergunta,
+// sem consultar o workflow (o endpoint nao da o nome do workflow). Listagem GET (`actions/runs`) nao casa.
+// Achado do revisor (PR A): esse caminho escapava do gate.
+const GH_API = /(?:^|[^\w-])gh(?:\.exe)?\s+api\b/i;
+const REST_RERUN = /\/actions\/(?:runs|jobs)\/\S*rerun/;
+
+function ehRerunApi(texto) {
+  return GH_API.test(texto) && REST_RERUN.test(texto);
+}
+
+/**
+ * Le cada `gh run rerun` do comando e devolve `{ alvo, repo }`. `alvo` e o id
+ * numerico ou a URL do run; `null` quando nao da para ler (o chamador pergunta).
+ */
+function alvosDoRerun(cmd) {
+  return [...normalizar(cmd).matchAll(RERUN_G)].map((m) => {
+    const tokens = m[1].trim().split(/\s+/).filter(Boolean);
+    let alvo = null;
+    let repo = null;
+    for (let i = 0; i < tokens.length; i += 1) {
+      const t = tokens[i];
+      if (t === '-R' || t === '--repo') repo = tokens[i + 1] ?? null;
+      if (t === '-R' || t === '--repo' || t === '-j' || t === '--job') i += 1;
+      else if (t.startsWith('--repo=')) repo = t.slice('--repo='.length);
+      else if (t.startsWith('-R') && t.length > 2) repo = t.slice(2);
+      else if (!t.startsWith('-') && alvo === null) alvo = t;
+    }
+    return { alvo, repo };
+  });
+}
+
+/**
+ * Decide o rerun. Devolve `null` para liberar, ou o motivo para perguntar. `consultar`
+ * recebe `(alvo, repo)` e devolve o `workflowName`; se ela lancar, o erro segue e o
+ * chamador pergunta (falha fechada).
+ */
+function decidirRerun(cmd, consultar) {
+  if (ehRerunApi(normalizar(cmd))) {
+    return 'Rerun pela API REST (`gh api` em `actions/runs|jobs/.../rerun`) reexecuta um run; '
+      + 'o endpoint nao diz o workflow, entao nao da para saber se e um deploy.';
+  }
+  for (const { alvo, repo } of alvosDoRerun(cmd)) {
+    if (!alvo || !(/^\d+$/.test(alvo) || RUN_URL.test(alvo))) {
+      return 'Nao consegui identificar o run de `gh run rerun` (sem id numerico nem URL de run), '
+        + 'entao nao da para saber se e um deploy.';
+    }
+    if (consultar(alvo, repo) === 'deploy') {
+      return `Run \`${alvo}\` e do workflow \`deploy\`: rerun reexecuta um deploy e pode redeployar producao.`;
+    }
+  }
+  return null;
+}
+
+function consultarWorkflow(alvo, repo, cwd) {
+  const args = ['run', 'view', alvo, '--json', 'workflowName', '--jq', '.workflowName'];
+  if (repo) args.push('-R', repo);
+  const nome = execFileSync('gh', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  if (!nome) throw new Error('gh run view nao devolveu workflowName');
+  return nome;
 }
 
 function moduloSemBeta(modulo, raiz) {
@@ -182,6 +255,21 @@ function consultarGitHub(modulo, cwd) {
   return { prod, beta, status };
 }
 
+// `ask`, nao `deny`: o prompt do harness e o pedido de autorizacao ao mantenedor.
+function perguntarRerun(motivo) {
+  console.log(JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'ask',
+      permissionDecisionReason:
+        `[beta-antes-de-prod/rerun] ${motivo}\n\n`
+        + 'Rerun de run de deploy.yml pode redeployar producao. Autorizacao e por acao, nominal '
+        + '(AGENTS.md §Autorizacao); o contrato de deploy esta em docs/agents/deploy-flow.md. '
+        + 'O prompt e o pedido ao mantenedor.',
+    },
+  }));
+}
+
 function bloquear(motivo, modulo) {
   console.log(JSON.stringify({
     hookSpecificOutput: {
@@ -204,9 +292,21 @@ if (require.main === module) {
     } catch {
       process.exit(0); // payload ilegivel: nao ha comando de deploy para barrar
     }
-    if (!command || !GH_RUN.test(normalizar(command))) process.exit(0);
+    const texto = normalizar(command);
+    if (!command || !(GH_RUN.test(texto) || RERUN.test(texto) || ehRerunApi(texto))) process.exit(0);
 
     const raiz = process.env.CLAUDE_PROJECT_DIR || path.resolve(__dirname, '..', '..');
+    let motivoRerun = null;
+    try {
+      motivoRerun = decidirRerun(command, (alvo, repo) => consultarWorkflow(alvo, repo, raiz));
+    } catch (erro) {
+      motivoRerun = `Nao consegui verificar o workflow do run: ${String(erro.message || erro).split('\n')[0]}`;
+    }
+    if (motivoRerun) {
+      perguntarRerun(motivoRerun);
+      process.exit(0);
+    }
+
     let modulo;
     try {
       modulo = analisarComando(command)?.modulo;
@@ -219,4 +319,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { analisarComando, decidir };
+module.exports = { analisarComando, decidir, alvosDoRerun, decidirRerun };

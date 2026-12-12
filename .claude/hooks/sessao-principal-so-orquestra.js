@@ -55,6 +55,9 @@ const PERMITIDOS = [
   /^git\s+(?:status|diff|log|show|rev-parse|add|push)(?:\s|$)/,
   /^git\s+commit\s+-F\s+-$/,
   /^gh\s+pr\s+create(?:\s|$)/,
+  // Rerun de job já existente (pedido nominal do mantenedor, 2026-12-11). Só id numérico e
+  // --failed/--job <id>: `gh run delete` e qualquer outra forma continuam fora da lista.
+  /^gh\s+run\s+rerun\s+\d+(?:\s+(?:--failed|--job\s+\d+))*$/,
   /^docker\s+ps(?:\s|$)/,
   /^ssh\s+faren\s+(["'])docker\s+(?:ps|logs|inspect)\b[^"']*\1$/,
   /^(?:Get-Content|Get-ChildItem|Select-String|Get-Date|Test-Path)(?:\s|$)/i,

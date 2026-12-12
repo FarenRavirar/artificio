@@ -2,7 +2,8 @@
 // Testa a decisao sem rede (consulta injetada). A verificacao contra o GitHub real
 // e feita rodando o hook com o payload no stdin — ver o cabecalho do hook.
 const path = require('node:path');
-const { analisarComando, decidir } = require(path.join(__dirname, 'beta-antes-de-prod.js'));
+const { spawnSync } = require('node:child_process');
+const { analisarComando, decidir, alvosDoRerun, decidirRerun } = require(path.join(__dirname, 'beta-antes-de-prod.js'));
 
 const RAIZ = path.resolve(__dirname, '..', '..');
 const PROD = '79cebf5c103af6b6627eafec5b0d1528a714b8ef';
@@ -46,6 +47,10 @@ const CASOS = [
   ['campo com aspas duplas', 'gh workflow run deploy.yml --ref main -f module="mesas" -f mode="deploy" -f env="prod"', consulta('behind'), 'BLOQUEIA'],
   ['citar deploy de BETA nao barra', 'echo "gh workflow run deploy.yml --ref dev -f module=mesas -f mode=deploy -f env=beta"', nuncaConsulta, 'PASSA'],
   ['caminho absoluto', '/usr/bin/gh workflow run deploy.yml --ref main -f module=mesas -f mode=deploy -f env=prod', consulta('behind'), 'BLOQUEIA'],
+  ['gh.exe deploy de prod', 'gh.exe workflow run deploy.yml --ref main -f module=mesas -f mode=deploy -f env=prod', consulta('behind'), 'BLOQUEIA'],
+  ['gh.exe com caminho Windows entre aspas', '"C:\\Program Files\\GitHub CLI\\gh.exe" workflow run deploy.yml --ref main -f module=mesas -f mode=deploy -f env=prod', consulta('behind'), 'BLOQUEIA'],
+  ['GH.EXE em maiuscula deploy de prod', 'GH.EXE workflow run deploy.yml --ref main -f module=mesas -f mode=deploy -f env=prod', consulta('behind'), 'BLOQUEIA'],
+  ['gh.exe deploy de beta passa', 'gh.exe workflow run deploy.yml --ref dev -f module=mesas -f mode=deploy -f env=beta', nuncaConsulta, 'PASSA'],
   ['depois de ; e quebra de linha', 'echo x;\ngh workflow run deploy.yml --ref main -f module=mesas -f mode=deploy -f env=prod', consulta('behind'), 'BLOQUEIA'],
   // Falso positivo real de 2026-09-23: o payload de teste do proprio hook.
   // Antes PASSA; desde a terceira rodada, custo aceito — teste do hook se faz por arquivo.
@@ -79,5 +84,90 @@ if (analisarComando('gh workflow run deploy.yml -f module=mesas -f mode=deploy')
   console.log('ok    sem --ref resolve dev (beta)');
 }
 
-console.log(falhas === 0 ? `\n${CASOS.length + 2}/${CASOS.length + 2} OK` : `\n${falhas} FALHA(S)`);
+// --- rerun de run do workflow deploy: ask; outro workflow passa; falha da consulta = ask ---
+// Cada fabrica devolve a consulta injetada: `workflowName` por run, ou lanca.
+const mockWorkflow = (nome) => () => () => nome;
+const mockFalha = () => () => { throw new Error('gh run view falhou'); };
+const mockNaoChamar = () => () => { throw new Error('nao deveria consultar'); };
+const mockEncadeado = () => { let n = 0; return () => (n++ === 0 ? 'ci' : 'deploy'); };
+const RERUN_CASOS = [
+  // [nome, comando, fabrica da consulta, esperado: 'ASK' | 'PASSA']
+  ['rerun de run ci passa', 'gh run rerun 123456', mockWorkflow('ci'), 'PASSA'],
+  ['rerun de run deploy pede aprovacao', 'gh run rerun 123456', mockWorkflow('deploy'), 'ASK'],
+  ['rerun por URL de run deploy pede', 'gh run rerun https://github.com/FarenRavirar/artificio/actions/runs/123456', mockWorkflow('deploy'), 'ASK'],
+  ['consulta falhando pede aprovacao', 'gh run rerun 123456', mockFalha, 'ASK'],
+  ['rerun sem id pede aprovacao', 'gh run rerun', mockWorkflow('ci'), 'ASK'],
+  ['rerun com id nao numerico pede', 'gh run rerun $RUN', mockWorkflow('ci'), 'ASK'],
+  ['rerun --failed de deploy pede', 'gh run rerun --failed 123456', mockWorkflow('deploy'), 'ASK'],
+  ['rerun de ci com --job nao confunde job com run', 'gh run rerun --job 42 123456', mockWorkflow('ci'), 'PASSA'],
+  ['rerun de deploy encadeado com ci pede', 'gh run rerun 1 && gh run rerun 2', mockEncadeado, 'ASK'],
+  ['sem rerun nao consulta', 'gh run list --workflow deploy.yml', mockNaoChamar, 'PASSA'],
+  // gh.exe, caminho e aspas: o mesmo `gh run rerun` tem de cair no mesmo gate.
+  ['gh.exe rerun de ci passa', 'gh.exe run rerun 123456', mockWorkflow('ci'), 'PASSA'],
+  ['gh.exe rerun de deploy pede', 'gh.exe run rerun 123456', mockWorkflow('deploy'), 'ASK'],
+  ['gh.exe com aspas pede', '"gh.exe" run rerun 123456', mockWorkflow('deploy'), 'ASK'],
+  ['caminho absoluto pede', '/usr/bin/gh run rerun 123456', mockWorkflow('deploy'), 'ASK'],
+  ['caminho Windows com aspas pede', '"C:\\Program Files\\GitHub CLI\\gh.exe" run rerun 123456', mockWorkflow('deploy'), 'ASK'],
+  ['GH.EXE em maiuscula pede', 'GH.EXE run rerun 123456', mockWorkflow('deploy'), 'ASK'],
+  // API REST: o gate decide pelo endpoint, nao pelo workflow. mockWorkflow('ci') prova isso:
+  // se a regra da API faltasse, o caso passaria.
+  ['api POST runs/rerun pede mesmo com run ci', 'gh api -X POST repos/FarenRavirar/artificio/actions/runs/123456/rerun', mockWorkflow('ci'), 'ASK'],
+  ['api rerun-failed-jobs pede', 'gh api -X POST repos/FarenRavirar/artificio/actions/runs/123456/rerun-failed-jobs', mockWorkflow('ci'), 'ASK'],
+  ['api jobs/rerun pede', 'gh api -X POST repos/FarenRavirar/artificio/actions/jobs/42/rerun', mockWorkflow('ci'), 'ASK'],
+  ['gh.exe api rerun pede', 'gh.exe api -X POST repos/o/r/actions/runs/1/rerun', mockWorkflow('ci'), 'ASK'],
+  ['api listagem GET runs passa', 'gh api repos/FarenRavirar/artificio/actions/runs', mockWorkflow('deploy'), 'PASSA'],
+  ['api GET de um run passa', 'gh api repos/o/r/actions/runs/123', mockWorkflow('deploy'), 'PASSA'],
+  ['api GET de jobs de um run passa', 'gh api repos/o/r/actions/runs/123/jobs?per_page=100', mockWorkflow('deploy'), 'PASSA'],
+];
+for (const [nome, cmd, fabrica, esperado] of RERUN_CASOS) {
+  let obtido;
+  try {
+    obtido = decidirRerun(cmd, fabrica()) ? 'ASK' : 'PASSA';
+  } catch (e) {
+    obtido = 'ASK'; // o main converte excecao da consulta em ask (falha fechada)
+  }
+  const ok = obtido === esperado;
+  if (!ok) falhas += 1;
+  console.log(`${ok ? 'ok   ' : 'FALHA'} ${nome} -> ${obtido}${ok ? '' : ` (esperado ${esperado})`}`);
+}
+
+// Mock da consulta registra o alvo e o repo: --job nao pode virar o id, -R deve ser repassado.
+{
+  const chamadas = [];
+  decidirRerun('gh run rerun --job 42 -R FarenRavirar/outro 123456', (alvo, repo) => {
+    chamadas.push({ alvo, repo });
+    return 'ci';
+  });
+  const certo = chamadas.length === 1 && chamadas[0].alvo === '123456' && chamadas[0].repo === 'FarenRavirar/outro';
+  if (!certo) falhas += 1;
+  console.log(`${certo ? 'ok   ' : 'FALHA'} --job ignorado e -R repassado -> ${JSON.stringify(chamadas)}`);
+}
+if (alvosDoRerun('gh run rerun 9 --repo=a/b').length !== 1 || alvosDoRerun('gh run rerun 9 --repo=a/b')[0].repo !== 'a/b') {
+  falhas += 1; console.log('FALHA --repo=valor nao lido');
+} else console.log('ok    --repo=valor lido');
+
+// Ponta a ponta pelo stdin, sem rede: `gh run rerun` sem id nao chama a API e tem de pedir aprovacao.
+{
+  const hook = path.join(__dirname, 'beta-antes-de-prod.js');
+  const saida = spawnSync(process.execPath, [hook], {
+    input: JSON.stringify({ tool_input: { command: 'gh run rerun' } }), encoding: 'utf8',
+  }).stdout;
+  const ok = saida.includes('"permissionDecision":"ask"') && saida.includes('Autorizacao');
+  if (!ok) falhas += 1;
+  console.log(`${ok ? 'ok   ' : 'FALHA'} stdin: rerun sem id -> ask com motivo (${saida.slice(0, 80)})`);
+}
+
+// Ponta a ponta pelo stdin para a API REST: decide sem rede (pergunta antes de consultar).
+{
+  const hook = path.join(__dirname, 'beta-antes-de-prod.js');
+  const saida = spawnSync(process.execPath, [hook], {
+    input: JSON.stringify({ tool_input: { command: 'gh api -X POST repos/o/r/actions/runs/123/rerun' } }), encoding: 'utf8',
+  }).stdout;
+  const ok = saida.includes('"permissionDecision":"ask"') && saida.includes('API REST');
+  if (!ok) falhas += 1;
+  console.log(`${ok ? 'ok   ' : 'FALHA'} stdin: api rerun -> ask com motivo (${saida.slice(0, 80)})`);
+}
+
+const total = CASOS.length + 2 + RERUN_CASOS.length + 4;
+console.log(falhas === 0 ? `\n${total}/${total} OK` : `\n${falhas} FALHA(S)`);
 process.exit(falhas === 0 ? 0 : 1);
