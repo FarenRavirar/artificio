@@ -311,6 +311,24 @@ describe('CatalogoPage — limpeza (R10/D0.3)', () => {
 });
 
 describe('CatalogoPage — paridade e aplicação mobile (R15)', () => {
+  // Spec 108 §2: no celular modalidade e preço ficam no drawer, em rascunho até Aplicar.
+  it('mobile: modalidade e preço no drawer ficam em rascunho até Aplicar', async () => {
+    window.matchMedia = vi.fn().mockReturnValue(mockMediaQueryList(false)) as unknown as typeof window.matchMedia;
+    renderPage();
+
+    fireEvent.click(screen.getByRole('button', { name: /Mais filtros/ }));
+    fireEvent.change(document.querySelector('#catalog-drawer-modality') as HTMLSelectElement, { target: { value: 'online' } });
+    fireEvent.change(document.querySelector('#catalog-drawer-price') as HTMLSelectElement, { target: { value: 'paga' } });
+
+    expect(mockInfinite.mock.calls.at(-1)?.[0]).toMatchObject({ modality: '', priceType: '' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar' }));
+
+    await waitFor(() => {
+      expect(mockInfinite.mock.calls.at(-1)?.[0]).toMatchObject({ modality: 'online', priceType: 'paga', page: 1 });
+    });
+  });
+
   it('mobile mantém filtros avançados em rascunho até Aplicar', async () => {
     window.matchMedia = vi.fn().mockReturnValue(mockMediaQueryList(false)) as unknown as typeof window.matchMedia;
     renderPage();

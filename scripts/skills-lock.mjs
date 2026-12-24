@@ -21,7 +21,7 @@ const RAIZ = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const LOCK = join(RAIZ, "skills-lock.json");
 const SKILLS_DIR = join(RAIZ, ".agents", "skills");
 // multica-ai é o dono que o CLI gravou para o karpathy (redirect de forrestchang/...).
-const FONTES_PINADAS = ["trailofbits/skills", "forrestchang/andrej-karpathy-skills", "multica-ai/andrej-karpathy-skills"];
+const FONTES_PINADAS = new Set(["trailofbits/skills", "forrestchang/andrej-karpathy-skills", "multica-ai/andrej-karpathy-skills"]);
 const CLI_SKILLS_VERSAO = "1.10.1";
 const EXCLUIR_ARQUIVOS = new Set(["metadata.json"]);
 const EXCLUIR_DIRS = new Set([".git", "__pycache__", "__pypackages__"]);
@@ -42,7 +42,7 @@ function normalizarFimDeLinha(conteudo) {
 export function hashArquivos(arquivos) {
   const entradas = arquivos
     .map((f) => ({
-      caminho: Buffer.from(f.caminho.split("\\").join("/"), "utf-8"),
+      caminho: Buffer.from(f.caminho.replaceAll("\\", "/"), "utf-8"),
       conteudo: normalizarFimDeLinha(f.conteudo),
     }))
     .sort((a, b) => Buffer.compare(a.caminho, b.caminho));
@@ -58,17 +58,17 @@ export function hashArquivos(arquivos) {
 }
 
 async function coletar(dir, prefixo = "") {
-  const saida = [];
-  for (const entrada of await readdir(dir, { withFileTypes: true })) {
-    const ehDir = entrada.isDirectory();
-    if (ehDir ? EXCLUIR_DIRS.has(entrada.name) : EXCLUIR_ARQUIVOS.has(entrada.name)) continue;
-    const completo = join(dir, entrada.name);
-    if (ehDir) saida.push(...(await coletar(completo, `${prefixo}${entrada.name}/`)));
-    else if (entrada.isFile()) {
-      saida.push({ caminho: `${prefixo}${entrada.name}`, conteudo: await readFile(completo) });
-    }
-  }
-  return saida;
+  const partes = await Promise.all(
+    (await readdir(dir, { withFileTypes: true })).map(async (entrada) => {
+      const ehDir = entrada.isDirectory();
+      if (ehDir ? EXCLUIR_DIRS.has(entrada.name) : EXCLUIR_ARQUIVOS.has(entrada.name)) return [];
+      const completo = join(dir, entrada.name);
+      if (ehDir) return coletar(completo, `${prefixo}${entrada.name}/`);
+      if (!entrada.isFile()) return [];
+      return [{ caminho: `${prefixo}${entrada.name}`, conteudo: await readFile(completo) }];
+    }),
+  );
+  return partes.flat();
 }
 
 export async function hashDaPasta(dir) {
@@ -80,16 +80,17 @@ export async function hashDaPasta(dir) {
 // shortcut: aceita as entradas antigas de dry-refactoring e jscpd, upgrade = regravar
 // o lock com o hash novo quando o mantenedor mandar.
 async function coletarLegado(dir, prefixo = "") {
-  const saida = [];
-  for (const entrada of await readdir(dir, { withFileTypes: true })) {
-    if (entrada.isDirectory()) {
-      if (entrada.name === ".git" || entrada.name === "node_modules") continue;
-      saida.push(...(await coletarLegado(join(dir, entrada.name), `${prefixo}${entrada.name}/`)));
-    } else if (entrada.isFile()) {
-      saida.push({ caminho: `${prefixo}${entrada.name}`, conteudo: await readFile(join(dir, entrada.name)) });
-    }
-  }
-  return saida;
+  const partes = await Promise.all(
+    (await readdir(dir, { withFileTypes: true })).map(async (entrada) => {
+      if (entrada.isDirectory()) {
+        if (entrada.name === ".git" || entrada.name === "node_modules") return [];
+        return coletarLegado(join(dir, entrada.name), `${prefixo}${entrada.name}/`);
+      }
+      if (!entrada.isFile()) return [];
+      return [{ caminho: `${prefixo}${entrada.name}`, conteudo: await readFile(join(dir, entrada.name)) }];
+    }),
+  );
+  return partes.flat();
 }
 
 export async function hashLegadoDaPasta(dir) {
@@ -102,36 +103,37 @@ export async function hashLegadoDaPasta(dir) {
   return h.digest("hex");
 }
 
+// Confere uma skill do lock. Devolve os problemas e se o hash é o legado do CLI.
+async function checarSkill(raiz, lock, nome) {
+  if (!nomeValido(nome)) return { problemas: [`nome inválido no lock: ${JSON.stringify(nome)}`], legados: [] };
+  const dir = join(raiz, ".agents", "skills", nome);
+  const entrada = lock.skills[nome];
+  try {
+    await readFile(join(dir, "SKILL.md"));
+  } catch {
+    return { problemas: [`${nome}: falta .agents/skills/${nome}/SKILL.md`], legados: [] };
+  }
+  if (!entrada.computedHash) return { problemas: [`${nome}: entrada sem computedHash`], legados: [] };
+  const atual = await hashDaPasta(dir);
+  if (atual === entrada.computedHash) return { problemas: [], legados: [] };
+  if ((await hashLegadoDaPasta(dir)) === entrada.computedHash) return { problemas: [], legados: [nome] };
+  return {
+    problemas: [`${nome}: hash diverge (lock ${entrada.computedHash.slice(0, 12)}, local ${atual.slice(0, 12)})`],
+    legados: [],
+  };
+}
+
 export async function verificar({ raiz = RAIZ } = {}) {
   const lock = JSON.parse(await readFile(join(raiz, "skills-lock.json"), "utf-8"));
   const problemas = [];
   const legados = [];
   const nomes = Object.keys(lock.skills ?? {});
   if (nomes.length === 0) problemas.push("skills-lock.json sem entradas em skills");
-  for (const nome of nomes) {
-    if (!nomeValido(nome)) {
-      problemas.push(`nome inválido no lock: ${JSON.stringify(nome)}`);
-      continue;
-    }
-    const dir = join(raiz, ".agents", "skills", nome);
-    const entrada = lock.skills[nome];
-    try {
-      await readFile(join(dir, "SKILL.md"));
-    } catch {
-      problemas.push(`${nome}: falta .agents/skills/${nome}/SKILL.md`);
-      continue;
-    }
-    if (!entrada.computedHash) {
-      problemas.push(`${nome}: entrada sem computedHash`);
-      continue;
-    }
-    const atual = await hashDaPasta(dir);
-    if (atual === entrada.computedHash) continue;
-    if ((await hashLegadoDaPasta(dir)) === entrada.computedHash) {
-      legados.push(nome);
-      continue;
-    }
-    problemas.push(`${nome}: hash diverge (lock ${entrada.computedHash.slice(0, 12)}, local ${atual.slice(0, 12)})`);
+  // Promise.all preserva a ordem do lock: a saída de problemas não muda.
+  const resultados = await Promise.all(nomes.map((nome) => checarSkill(raiz, lock, nome)));
+  for (const r of resultados) {
+    problemas.push(...r.problemas);
+    legados.push(...r.legados);
   }
   return { ok: problemas.length === 0, nomes, problemas, legados };
 }
@@ -170,7 +172,7 @@ export async function atualizar(
     return 1;
   }
   const nomes =
-    nomesArg.length > 0 ? nomesArg : chaves.filter((n) => FONTES_PINADAS.includes(lock.skills[n].source));
+    nomesArg.length > 0 ? nomesArg : chaves.filter((n) => FONTES_PINADAS.has(lock.skills[n].source));
   if (nomes.length === 0) {
     console.error("nenhuma skill de fonte pinada para atualizar");
     return 1;

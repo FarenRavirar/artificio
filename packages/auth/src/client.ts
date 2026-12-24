@@ -4,10 +4,9 @@ import type { User } from "./types.js";
 const DEFAULT_ACCOUNTS_ORIGIN = "https://accounts.artificiorpg.com";
 
 function readConfiguredAccountsOrigin(): string | null {
-  const meta = import.meta as unknown as {
-    env?: { VITE_ACCOUNTS_URL?: string };
-  };
-  const value = meta.env?.VITE_ACCOUNTS_URL;
+  // Acesso estático obrigatório: o module runner do Vite (SSR dev) lança em leitura
+  // dinâmica de import.meta.env. `?.` cobre execução fora do Vite (Node puro).
+  const value = import.meta.env?.VITE_ACCOUNTS_URL;
 
   if (!value) return null;
 

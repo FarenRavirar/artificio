@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { TableCardComponent } from './TableCard';
@@ -53,7 +53,8 @@ describe('TableCardComponent — semântica de links', () => {
 
     expect(container.querySelector('a a')).toBeNull();
     expect(container.querySelector('a button')).toBeNull();
-    expect(container.querySelector('article > a[href="/mesas/mesa-teste"]')).not.toBeNull();
+    // O link do título é o link do card (spec 108 §3: `h3` é o link esticado).
+    expect(container.querySelector('article h3 > a[href="/mesas/mesa-teste"]')).not.toBeNull();
     expect(container.querySelector('a[href="/mestre/mestre-teste"]')).not.toBeNull();
   });
 
@@ -84,9 +85,9 @@ describe('TableCardComponent — semântica de links', () => {
     expect(vttLink).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
-  // O CTA visível é decorativo; o Link de fundo é o único elemento acessível,
-  // então seu nome acessível tem que bater com o rótulo visível (WCAG 2.5.3).
-  it('alinha o aria-label do link do card ao CTA visível em ambos os estados', () => {
+  // O link do título é o único elemento acessível do card; o nome acessível tem
+  // que acompanhar o estado visível (WCAG 2.5.3).
+  it('nomeia o link do card pelo estado: "Ver mesa" ou "Mesa lotada"', () => {
     const queryClient = new QueryClient();
     const { container, rerender } = render(
       <QueryClientProvider client={queryClient}>
@@ -96,27 +97,27 @@ describe('TableCardComponent — semântica de links', () => {
       </QueryClientProvider>,
     );
 
-    expect(container.querySelector('article > a')).toHaveAttribute(
+    expect(container.querySelector('article h3 > a')).toHaveAttribute(
       'aria-label',
-      'Entrar na mesa: Mesa teste',
+      'Ver mesa: Mesa teste',
     );
 
-    const endedTable: TableCard = { ...table, status: 'ended' };
+    const fullTable: TableCard = { ...table, slots_open: 0 };
     rerender(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
-          <TableCardComponent table={endedTable} />
+          <TableCardComponent table={fullTable} />
         </MemoryRouter>
       </QueryClientProvider>,
     );
 
-    expect(container.querySelector('article > a')).toHaveAttribute(
+    expect(container.querySelector('article h3 > a')).toHaveAttribute(
       'aria-label',
-      'Ver detalhes: Mesa teste',
+      'Mesa lotada: Mesa teste',
     );
   });
 
-  it('renderiza o indicador de foco do link do card acima do conteúdo sem bloquear controles', () => {
+  it('o link do título estica sobre o card inteiro (after:absolute) e tem foco visível', () => {
     const queryClient = new QueryClient();
     const { container } = render(
       <QueryClientProvider client={queryClient}>
@@ -126,11 +127,65 @@ describe('TableCardComponent — semântica de links', () => {
       </QueryClientProvider>,
     );
 
-    const cardLink = container.querySelector('article > a[href="/mesas/mesa-teste"]');
-    const focusRing = container.querySelector('[data-card-focus-ring]');
-    expect(cardLink).toHaveClass('peer/card-link');
-    expect(focusRing).toHaveClass('pointer-events-none', 'z-20');
-    expect(focusRing?.className).toContain('peer-focus-visible/card-link:outline');
+    const cardLink = container.querySelector('article h3 > a[href="/mesas/mesa-teste"]');
+    expect(cardLink).toHaveClass('after:absolute', 'after:inset-0');
+    expect(cardLink?.className).toContain('[&:focus-visible]:after:outline-[3px]');
+  });
+
+  it('não mostra botão de favoritar nem CTA por card (spec 108 §2)', () => {
+    const queryClient = new QueryClient();
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <TableCardComponent table={table} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(container.querySelector('button')).toBeNull();
+    expect(container.textContent).not.toContain('Entrar na mesa');
+    expect(container.textContent).not.toContain('Ver detalhes');
+  });
+});
+
+// Spec 108 §3: vagas em texto, horário a combinar, capa ausente ou quebrada.
+describe('TableCardComponent — vagas, horário e capa (spec 108)', () => {
+  function renderCard(card: TableCard) {
+    const queryClient = new QueryClient();
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <TableCardComponent table={card} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return container;
+  }
+
+  it('mostra "N de M vagas", "Última vaga" e "Lotada" conforme as vagas abertas', () => {
+    expect(renderCard({ ...table, slots_open: 4, slots_total: 5 }).textContent).toContain('4 de 5 vagas');
+    expect(renderCard({ ...table, slots_open: 1, slots_total: 5 }).textContent).toContain('Última vaga');
+    expect(renderCard({ ...table, slots_open: 0, slots_total: 5 }).textContent).toContain('Lotada');
+  });
+
+  it('mostra "Horário a combinar" quando a mesa não tem schedule', () => {
+    const container = renderCard({ ...table, next_schedule: null });
+    expect(container.textContent).toContain('Horário a combinar');
+  });
+
+  it('usa o nome do sistema como fundo quando não há capa', () => {
+    const container = renderCard({ ...table, cover_url: null });
+    expect(container.querySelector('article img')).toBeNull();
+    expect(container.textContent).toContain('Dungeons & Dragons');
+  });
+
+  it('troca a capa quebrada pelo fundo com o nome do sistema', () => {
+    const container = renderCard({ ...table, cover_url: 'https://cdn.example.com/capa.jpg' });
+    const img = container.querySelector('article img');
+    expect(img).not.toBeNull();
+    fireEvent.error(img!);
+    expect(container.querySelector('article img')).toBeNull();
+    expect(container.textContent).toContain('Dungeons & Dragons');
   });
 });
 
@@ -203,7 +258,7 @@ describe('TableCardComponent — horário personalizado (T4.0u)', () => {
     return container;
   }
 
-  it('exibe "Horário Personalizado" com a explicação da agenda quando status é to_define e há notes', () => {
+  it('exibe "Horário Personalizado" sem a nota do mestre quando status é to_define (spec 108 §2)', () => {
     const container = renderCard({
       ...table,
       next_schedule: {
@@ -215,10 +270,10 @@ describe('TableCardComponent — horário personalizado (T4.0u)', () => {
       },
     });
     expect(container.textContent).toContain('Horário Personalizado');
-    expect(container.textContent).toContain('Sessões combinadas direto com o grupo');
+    expect(container.textContent).not.toContain('Sessões combinadas direto com o grupo');
     // O dia/horário placeholder da linha (day_of_week/start_time são NOT NULL)
     // nunca vira rótulo quando a agenda é personalizada.
-    expect(container.textContent).not.toContain('SEX 20:00');
+    expect(container.textContent).not.toContain('Sex · 20:00');
   });
 
   it('exibe "Horário Personalizado" sem subtítulo quando status é to_define sem notes', () => {
@@ -233,7 +288,7 @@ describe('TableCardComponent — horário personalizado (T4.0u)', () => {
       },
     });
     expect(container.textContent).toContain('Horário Personalizado');
-    expect(container.textContent).not.toContain('SEX 20:00');
+    expect(container.textContent).not.toContain('Sex · 20:00');
   });
 
   it('exibe dia e horário normalmente quando o status é defined', () => {
@@ -247,7 +302,7 @@ describe('TableCardComponent — horário personalizado (T4.0u)', () => {
         notes: null,
       },
     });
-    expect(container.textContent).toContain('SEX 20:00');
+    expect(container.textContent).toContain('Sex · 20:00');
     expect(container.textContent).not.toContain('Horário Personalizado');
   });
 
@@ -256,7 +311,7 @@ describe('TableCardComponent — horário personalizado (T4.0u)', () => {
       ...table,
       next_schedule: { day_of_week: 'sexta', start_time: '20:00:00', frequency: 'semanal' },
     });
-    expect(container.textContent).toContain('SEX 20:00');
+    expect(container.textContent).toContain('Sex · 20:00');
     expect(container.textContent).not.toContain('Horário Personalizado');
   });
 
@@ -291,5 +346,61 @@ describe('TableCardComponent — horário personalizado (T4.0u)', () => {
     // `notes` não-string nunca vira child do React (objeto quebraria o render).
     expect(container.textContent).toContain('Horário Personalizado');
     expect(container.textContent).not.toContain('hostil');
+  });
+});
+
+// Spec 108 §3 (T11): preço com vírgula, dia com acento e vagas com cor fixa (o card é escuro nos dois temas).
+describe('TableCardComponent — preço, dia e vagas (spec 108 T11)', () => {
+  function renderCard(card: TableCard) {
+    const queryClient = new QueryClient();
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <TableCardComponent table={card} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return container;
+  }
+
+  it('formata o preço com vírgula e sem espaço antes de "/sessão"', () => {
+    const container = renderCard({ ...table, price_type: 'paga', price_value: 12.5 });
+    expect(container.textContent).toContain('R$ 12,50/sessão');
+    expect(renderCard({ ...table, price_type: 'paga', price_value: 40 }).textContent).toContain('R$ 40/sessão');
+  });
+
+  it('omite o preço quando price_value não é numérico (sem "R$ NaN")', () => {
+    const text = renderCard({ ...table, price_type: 'paga', price_value: 'abc' as unknown as number }).textContent;
+    expect(text).not.toContain('NaN');
+    expect(text).not.toContain('/sessão');
+  });
+
+  it('abrevia o dia com acento e separa do horário com "·"', () => {
+    const container = renderCard({
+      ...table,
+      next_schedule: { day_of_week: 'sábado', start_time: '18:30:00', frequency: 'semanal', schedule_day_status: 'defined' },
+    });
+    expect(container.textContent).toContain('Sáb · 18:30');
+  });
+
+  it('"Última vaga" usa o token de alerta, não o laranja da marca', () => {
+    const container = renderCard({ ...table, slots_open: 1, slots_total: 5 });
+    const vagas = Array.from(container.querySelectorAll('span')).find((el) => el.textContent === 'Última vaga');
+    expect(vagas?.className).toContain('text-[var(--state-danger-fg)]');
+    expect(vagas?.className).not.toContain('text-[var(--danger-soft)]');
+    expect(vagas?.className).not.toContain('--fg)');
+  });
+
+  it('selo "Lotada" fixa a cor do texto por token de superfície (o override .text-white do claro dava 3,9:1)', () => {
+    const container = renderCard({ ...table, slots_open: 0, slots_total: 5 });
+    const selo = Array.from(container.querySelectorAll('span')).find((el) => el.textContent === 'Lotada' && el.className.includes('bg-red-600'));
+    expect(selo?.className).toContain('text-[var(--artificio-light-surface)]');
+    expect(selo?.className).not.toContain('text-white');
+  });
+
+  it('o hover não usa a cor da marca', () => {
+    const container = renderCard(table);
+    const article = container.querySelector('article');
+    expect(article?.className).not.toContain('artificio-orange');
   });
 });

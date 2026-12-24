@@ -188,14 +188,24 @@ export function CatalogFiltersBar({
   });
 
   const hasActiveFilters = hasActiveCatalogFilters(filters);
+  const mobileCount = advancedCount + (filters.modality ? 1 : 0) + (filters.priceType ? 1 : 0);
+
+  const badge = (count: number, visibility: string, label: string) => (
+    <span
+      aria-label={`${count} ${label}`}
+      className={`flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[var(--fg)] px-1 text-xs font-black text-[var(--surface)] ${visibility}`}
+    >
+      {count}
+    </span>
+  );
 
   return (
     <section aria-label="Filtros de mesas" className="border-b border-[var(--line)] bg-[var(--surface-subtle)]">
-      <div className="mx-auto max-w-[1180px] px-4 py-4 sm:px-6 sm:py-5">
+      <div className="py-4 sm:py-5">
         <form
           role="search"
           onSubmit={handleSubmit}
-          className="grid grid-cols-2 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,190px)_130px_112px_auto_auto]"
+          className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,190px)_130px_112px_auto_auto]"
         >
           {/* BUSCA GERAL — única na página (R1). Draft visual → confirmado só
               por botão/Enter (D0.3); nenhuma request por caractere. */}
@@ -228,8 +238,8 @@ export function CatalogFiltersBar({
             />
           </div>
 
-          {/* MODALIDADE */}
-          <div className="col-span-1 min-w-0">
+          {/* MODALIDADE — no celular fica no drawer (spec 108 §2); no desktop, nesta linha */}
+          <div className="col-span-1 hidden min-w-0 md:block">
             <label htmlFor="catalog-modality" className="sr-only">Modalidade</label>
             <select
               id="catalog-modality"
@@ -244,8 +254,8 @@ export function CatalogFiltersBar({
             </select>
           </div>
 
-          {/* PREÇO */}
-          <div className="col-span-1 min-w-0">
+          {/* PREÇO — mesma regra da modalidade: no celular fica no drawer */}
+          <div className="col-span-1 hidden min-w-0 md:block">
             <label htmlFor="catalog-price" className="sr-only">Preço</label>
             <select
               id="catalog-price"
@@ -272,15 +282,11 @@ export function CatalogFiltersBar({
               className="flex h-11 w-full min-w-0 items-center justify-center gap-2 rounded-lg border border-transparent bg-[var(--surface)] px-3 text-sm font-semibold whitespace-nowrap text-[var(--fg)] transition-colors hover:bg-[var(--surface-strong)] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)]"
             >
               <SlidersHorizontal className="h-4 w-4 shrink-0" />
-              <span className="truncate">Mais filtros</span>
-              {advancedCount > 0 && (
-                <span
-                  aria-label={`${advancedCount} ${advancedCount === 1 ? 'filtro avançado ativo' : 'filtros avançados ativos'}`}
-                  className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[var(--brand-solid)] px-1 text-xs font-black text-[var(--brand-solid-fg)]"
-                >
-                  {advancedCount}
-                </span>
-              )}
+              <span className="truncate md:hidden">Filtros</span>
+              <span className="hidden truncate md:inline">Mais filtros</span>
+              {/* No celular o contador inclui modalidade e preço, que estão no drawer. */}
+              {advancedCount > 0 && badge(advancedCount, 'hidden md:flex', advancedCount === 1 ? 'filtro avançado ativo' : 'filtros avançados ativos')}
+              {mobileCount > 0 && badge(mobileCount, 'md:hidden', mobileCount === 1 ? 'filtro ativo' : 'filtros ativos')}
             </button>
           </div>
 
@@ -308,7 +314,7 @@ export function CatalogFiltersBar({
           aria-label="Atalhos de filtro"
           className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible"
         >
-          <span className="hidden shrink-0 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--fg-muted)] md:inline">
+          <span className="hidden shrink-0 text-xs font-semibold text-[var(--fg-muted)] md:inline">
             Atalhos
           </span>
           {shortcuts.map(({ key, label, icon, active, onToggle }) => (
@@ -319,7 +325,7 @@ export function CatalogFiltersBar({
               aria-pressed={active}
               className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)] ${
                 active
-                  ? 'border-[var(--color-artificio-orange)]/50 bg-[var(--color-artificio-orange)]/20 text-[var(--fg)]'
+                  ? 'border-[var(--fg-muted)] bg-[var(--surface-strong)] text-[var(--fg)]'
                   : 'border-transparent bg-[var(--surface)] text-[var(--fg-muted)] hover:bg-[var(--surface-strong)]'
               }`}
             >

@@ -168,7 +168,8 @@ describe('CardPreview — componente (R22/A25)', () => {
     renderPreview(makeState({ title: 'Mesa de teste' }));
 
     expect(screen.getByText('Prévia do anúncio')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Mesa de teste' })).toBeInTheDocument();
+    // O nome do `h3` inclui o aria-label do link do título ("Ver mesa: …"), por isso regex.
+    expect(screen.getByRole('heading', { name: /Mesa de teste/ })).toBeInTheDocument();
     const button = screen.getByRole('button', { name: 'Ver como jogador' });
     expect(button).toBeDisabled();
   });

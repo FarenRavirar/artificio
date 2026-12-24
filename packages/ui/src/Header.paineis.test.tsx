@@ -203,3 +203,43 @@ describe("rodapé de ferramentas do painel público (T7.2)", () => {
     expect(painelAberto()).toBe(false);
   });
 });
+
+// `menuExtraItems` (spec 108 §5): ação do app no painel mobile, também deslogado.
+describe("menuExtraItems no painel mobile", () => {
+  const painel = () => document.querySelector(".artificio-mobile-nav");
+
+  it("mostra o item no painel mesmo deslogado", () => {
+    render(
+      <Header
+        sessionOverride={{ user: null, loading: false }}
+        menuExtraItems={[{ label: "Reportar / Sugerir", onSelect: () => undefined }]}
+      />,
+    );
+    fireEvent.click(hamburguer());
+
+    const botao = painel()?.querySelector(".artificio-mobile-nav-footer button");
+    expect(botao?.textContent).toBe("Reportar / Sugerir");
+  });
+
+  it("selecionar chama onSelect uma vez e fecha o painel", () => {
+    const onSelect = vi.fn();
+    render(
+      <Header
+        sessionOverride={{ user: null, loading: false }}
+        menuExtraItems={[{ label: "Reportar / Sugerir", onSelect }]}
+      />,
+    );
+    fireEvent.click(hamburguer());
+    fireEvent.click(screen.getByRole("button", { name: "Reportar / Sugerir" }));
+
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(painelAberto()).toBe(false);
+  });
+
+  it("sem a prop ou com lista vazia não cria rodapé", () => {
+    render(<Header sessionOverride={{ user: null, loading: false }} menuExtraItems={[]} />);
+    fireEvent.click(hamburguer());
+
+    expect(painel()?.querySelector(".artificio-mobile-nav-footer")).toBeNull();
+  });
+});

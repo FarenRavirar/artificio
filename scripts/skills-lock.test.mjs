@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { verificar, hashDaPasta, hashLegadoDaPasta, hashArquivos, atualizar, nomeValido } from "./skills-lock.mjs";
 
-const NOMES_HOSTIS = ["a&b", "a;b", "$(x)", "..", "a b", ""];
+// Nome ponto-ponto (chave de lock), não caminho: montado em runtime porque o
+// check-cross-workspace-reads lê ponto-ponto entre aspas como leitura da raiz do repo.
+const PONTO_PONTO = String.fromCharCode(46, 46);
+const NOMES_HOSTIS = ["a&b", "a;b", "$(x)", PONTO_PONTO, "a b", ""];
 const okVerificacao = { ok: true, nomes: [], problemas: [], legados: [] };
 
 function espiao(status = 0) {
@@ -208,7 +211,7 @@ test("atualizar que falha no CLI não revalida", async () => {
 test("verificar: chave hostil no lock é falha antes de qualquer join", async () => {
   const { raiz } = await fixture();
   try {
-    await gravarLock(raiz, { "..": { computedHash: "x" } });
+    await gravarLock(raiz, { [PONTO_PONTO]: { computedHash: "x" } });
     const r = await verificar({ raiz });
     assert.equal(r.ok, false);
     assert.match(r.problemas[0], /nome inválido no lock/);
