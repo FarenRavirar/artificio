@@ -99,6 +99,55 @@ function makeValidState(overrides: Partial<TableEditorState> = {}): TableEditorS
   };
 }
 
+type EditorRef = { readonly current: ReturnType<typeof useTableEditor> };
+
+/** Monta o editor e espera o perfil do mestre terminar de carregar (GET /gm/me). */
+async function renderEditorCarregado(initial: Partial<TableEditorState> = {}) {
+  const { result } = renderHook(() =>
+    useTableEditor({ initialData: makeValidState(initial), onPublished: vi.fn() }),
+  );
+  await waitFor(() => expect(result.current.gmProfileLoading).toBe(false));
+  return result;
+}
+
+/** Mestre COM perfil e publish bem-sucedido (POST mesa devolve id t-1). */
+function renderEditorComPerfil(initial: Partial<TableEditorState> = { masterDisplayName: '', tableGmBio: '' }) {
+  mockProfileFetch(makeProfileData());
+  mockAuthPost.mockImplementation(() => okResponse({ data: { id: 't-1' } }));
+  mockAuthPatch.mockImplementation(() => okResponse());
+  return renderEditorCarregado(initial);
+}
+
+/** Dispara publish e devolve o resultado (true/false). */
+async function publicar(result: EditorRef) {
+  let published: boolean | undefined;
+  await act(async () => {
+    published = await result.current.publish();
+  });
+  return published;
+}
+
+/** Editor sem perfil com o preço avulso digitado: o pacote espelha o mesmo valor. */
+function renderComPrecoEspelhado() {
+  const { result } = renderHook(() =>
+    useTableEditor({ initialData: makeValidState(), onPublished: vi.fn() }),
+  );
+  act(() => result.current.editPriceField('priceValue', '12,50'));
+  expect(result.current.state.priceValueMonthly).toBe('12,50');
+  return result;
+}
+
+/** Aplica uma prévia do parser com os campos informados. */
+async function aplicarPrevia(
+  result: EditorRef,
+  campos: (keyof TableEditorState)[],
+  parseCaseId: string,
+) {
+  await act(async () => {
+    result.current.applyParserPreview({ ...result.current.state, parseCaseId }, campos, null);
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal('fetch', vi.fn());
@@ -968,20 +1017,8 @@ describe('perfil do mestre — herança (T4.0p, A19)', () => {
   });
 
   it('publish com campos herdados NÃO editados omite as chaves do payload (A19)', async () => {
-    mockProfileFetch(makeProfileData());
-    mockAuthPost.mockImplementation(() => okResponse({ data: { id: 't-1' } }));
-    mockAuthPatch.mockImplementation(() => okResponse());
-    const { result } = renderHook(() =>
-      useTableEditor({
-        initialData: makeValidState({ masterDisplayName: '', tableGmBio: '' }),
-        onPublished: vi.fn(),
-      }),
-    );
-    await waitFor(() => expect(result.current.gmProfileLoading).toBe(false));
-
-    await act(async () => {
-      await result.current.publish();
-    });
+    const result = await renderEditorComPerfil();
+    await publicar(result);
 
     const [postUrl, postPayload] = mockAuthPost.mock.calls[0];
     expect(postUrl).toBe('/api/v1/gm/tables');
@@ -996,23 +1033,12 @@ describe('perfil do mestre — herança (T4.0p, A19)', () => {
   });
 
   it('publish com campo herdado EDITADO grava o valor na mesa, sem tocar o perfil', async () => {
-    mockProfileFetch(makeProfileData());
-    mockAuthPost.mockImplementation(() => okResponse({ data: { id: 't-1' } }));
-    mockAuthPatch.mockImplementation(() => okResponse());
-    const { result } = renderHook(() =>
-      useTableEditor({
-        initialData: makeValidState({ masterDisplayName: '', tableGmBio: '' }),
-        onPublished: vi.fn(),
-      }),
-    );
-    await waitFor(() => expect(result.current.gmProfileLoading).toBe(false));
+    const result = await renderEditorComPerfil();
 
     act(() => {
       result.current.patch({ tableGmBio: 'Bio personalizada DESTA mesa.' });
     });
-    await act(async () => {
-      await result.current.publish();
-    });
+    await publicar(result);
 
     const payload = mockAuthPost.mock.calls[0][1] as Record<string, unknown>;
     expect(payload.table_gm_bio).toBe('Bio personalizada DESTA mesa.');
@@ -1030,24 +1056,14 @@ describe('perfil do mestre — criação no primeiro publish (T4.0p2)', () => {
         : okResponse({ data: { id: 't-1' } }),
     );
     mockAuthPatch.mockImplementation(() => okResponse());
-    const { result } = renderHook(() =>
-      useTableEditor({
-        initialData: makeValidState({
-          masterDisplayName: 'Mestre Novo',
-          tableGmBio: 'Bio nova.',
-          contacts: [
-            { channel: 'whatsapp', value: '+5511988887777', label: '', discord_server_url: '' },
-          ],
-        }),
-        onPublished: vi.fn(),
-      }),
-    );
-    await waitFor(() => expect(result.current.gmProfileLoading).toBe(false));
-
-    let published: boolean | undefined;
-    await act(async () => {
-      published = await result.current.publish();
+    const result = await renderEditorCarregado({
+      masterDisplayName: 'Mestre Novo',
+      tableGmBio: 'Bio nova.',
+      contacts: [
+        { channel: 'whatsapp', value: '+5511988887777', label: '', discord_server_url: '' },
+      ],
     });
+    const published = await publicar(result);
 
     expect(published).toBe(true);
     // Ordem PERFIL primeiro, depois a mesa (decisão da spec: uma escrita só,
@@ -1075,18 +1091,8 @@ describe('perfil do mestre — criação no primeiro publish (T4.0p2)', () => {
         ? okResponse({ data: makeProfileData() })
         : failResponse({ error: 'Mesa recusada pelo backend' }),
     );
-    const { result } = renderHook(() =>
-      useTableEditor({
-        initialData: makeValidState({ masterDisplayName: 'Mestre Novo', tableGmBio: 'Bio nova.' }),
-        onPublished: vi.fn(),
-      }),
-    );
-    await waitFor(() => expect(result.current.gmProfileLoading).toBe(false));
-
-    let published: boolean | undefined;
-    await act(async () => {
-      published = await result.current.publish();
-    });
+    const result = await renderEditorCarregado({ masterDisplayName: 'Mestre Novo', tableGmBio: 'Bio nova.' });
+    const published = await publicar(result);
 
     expect(published).toBe(false);
     expect(result.current.publishError).toBe('Mesa recusada pelo backend');
@@ -1101,17 +1107,8 @@ describe('perfil do mestre — criação no primeiro publish (T4.0p2)', () => {
     mockAuthGet.mockImplementation(() => Promise.reject(new Error('rede caiu')));
     mockAuthPost.mockImplementation(() => okResponse({ data: { id: 't-1' } }));
     mockAuthPatch.mockImplementation(() => okResponse());
-    const { result } = renderHook(() =>
-      useTableEditor({
-        initialData: makeValidState({ masterDisplayName: 'Mestre Novo', tableGmBio: 'Bio nova.' }),
-        onPublished: vi.fn(),
-      }),
-    );
-    await waitFor(() => expect(result.current.gmProfileLoading).toBe(false));
-
-    await act(async () => {
-      await result.current.publish();
-    });
+    const result = await renderEditorCarregado({ masterDisplayName: 'Mestre Novo', tableGmBio: 'Bio nova.' });
+    await publicar(result);
 
     // Só a mesa; nenhum POST /gm/profile (o backend valida slug, não user_id —
     // criar às cegas poderia duplicar perfil de mestre que já existe).
@@ -1126,18 +1123,8 @@ describe('perfil do mestre — criação no primeiro publish (T4.0p2)', () => {
       refreshSession: vi.fn(),
       logout: vi.fn(),
     });
-    const { result } = renderHook(() =>
-      useTableEditor({
-        initialData: makeValidState({ masterDisplayName: '', tableGmBio: '' }),
-        onPublished: vi.fn(),
-      }),
-    );
-    await waitFor(() => expect(result.current.gmProfileLoading).toBe(false));
-
-    let published: boolean | undefined;
-    await act(async () => {
-      published = await result.current.publish();
-    });
+    const result = await renderEditorCarregado({ masterDisplayName: '', tableGmBio: '' });
+    const published = await publicar(result);
 
     expect(published).toBe(false);
     expect(result.current.publishError).toBe(
@@ -1155,18 +1142,8 @@ describe('perfil do mestre — criação no primeiro publish (T4.0p2)', () => {
         : okResponse({ data: makeProfileData() });
     });
     mockAuthPatch.mockImplementation(() => okResponse());
-    const { result } = renderHook(() =>
-      useTableEditor({
-        initialData: makeValidState({ masterDisplayName: 'Mestre Novo', tableGmBio: 'Bio nova.' }),
-        onPublished: vi.fn(),
-      }),
-    );
-    await waitFor(() => expect(result.current.gmProfileLoading).toBe(false));
-
-    let published: boolean | undefined;
-    await act(async () => {
-      published = await result.current.publish();
-    });
+    const result = await renderEditorCarregado({ masterDisplayName: 'Mestre Novo', tableGmBio: 'Bio nova.' });
+    const published = await publicar(result);
 
     expect(published).toBe(true);
     const slugs = mockAuthPost.mock.calls
@@ -1182,18 +1159,8 @@ describe('perfil do mestre — criação no primeiro publish (T4.0p2)', () => {
         : okResponse({ data: { id: 't-1' } }),
     );
     mockAuthPatch.mockImplementation(() => okResponse());
-    const { result } = renderHook(() =>
-      useTableEditor({
-        initialData: makeValidState({ masterDisplayName: 'Mestre Novo' }),
-        onPublished: vi.fn(),
-      }),
-    );
-    await waitFor(() => expect(result.current.gmProfileLoading).toBe(false));
-
-    let published: boolean | undefined;
-    await act(async () => {
-      published = await result.current.publish();
-    });
+    const result = await renderEditorCarregado({ masterDisplayName: 'Mestre Novo' });
+    const published = await publicar(result);
 
     expect(published).toBe(false);
     expect(result.current.publishError).toBe('Perfil bloqueado por moderação');
@@ -1213,18 +1180,8 @@ describe('perfil do mestre — criação no primeiro publish (T4.0p2)', () => {
         : okResponse({ data: { id: 't-1' } }),
     );
     mockAuthPatch.mockImplementation(() => okResponse());
-    const { result } = renderHook(() =>
-      useTableEditor({
-        initialData: makeValidState({ masterDisplayName: 'Mestre Novo', tableGmBio: 'Bio nova.' }),
-        onPublished: vi.fn(),
-      }),
-    );
-    await waitFor(() => expect(result.current.gmProfileLoading).toBe(false));
-
-    let published: boolean | undefined;
-    await act(async () => {
-      published = await result.current.publish();
-    });
+    const result = await renderEditorCarregado({ masterDisplayName: 'Mestre Novo', tableGmBio: 'Bio nova.' });
+    const published = await publicar(result);
 
     expect(published).toBe(true);
     // Fallback aplicado: o mestre passa a ter perfil mesmo sem corpo na
@@ -1235,23 +1192,12 @@ describe('perfil do mestre — criação no primeiro publish (T4.0p2)', () => {
 
 describe('perfil do mestre — sincronizar (T4.0q, A20)', () => {
   it('salvar a mesa SEM clicar em sincronizar nunca toca gm_profiles (A20)', async () => {
-    mockProfileFetch(makeProfileData());
-    mockAuthPost.mockImplementation(() => okResponse({ data: { id: 't-1' } }));
-    mockAuthPatch.mockImplementation(() => okResponse());
-    const { result } = renderHook(() =>
-      useTableEditor({
-        initialData: makeValidState({ masterDisplayName: '', tableGmBio: '' }),
-        onPublished: vi.fn(),
-      }),
-    );
-    await waitFor(() => expect(result.current.gmProfileLoading).toBe(false));
+    const result = await renderEditorComPerfil();
 
     act(() => {
       result.current.patch({ masterDisplayName: 'Nome Editado', tableGmBio: 'Bio editada.' });
     });
-    await act(async () => {
-      await result.current.publish();
-    });
+    await publicar(result);
 
     // Nenhum POST/PUT em /gm/profile: o publish só grava a mesa. A única
     // escrita mesa→perfil é o clique no botão de sincronizar.
@@ -1266,13 +1212,7 @@ describe('perfil do mestre — sincronizar (T4.0q, A20)', () => {
   it('syncProfileToMaster grava nickname/bio/contatos via PUT /gm/profile e zera o baseline', async () => {
     mockProfileFetch(makeProfileData());
     mockAuthPut.mockImplementation(() => okResponse({ data: makeProfileData() }));
-    const { result } = renderHook(() =>
-      useTableEditor({
-        initialData: makeValidState({ masterDisplayName: '', tableGmBio: '' }),
-        onPublished: vi.fn(),
-      }),
-    );
-    await waitFor(() => expect(result.current.gmProfileLoading).toBe(false));
+    const result = await renderEditorCarregado({ masterDisplayName: '', tableGmBio: '' });
 
     act(() => {
       result.current.patch({
@@ -1305,10 +1245,7 @@ describe('perfil do mestre — sincronizar (T4.0q, A20)', () => {
 
   it('sync sem perfil não escreve nada (toast de erro)', async () => {
     // beforeEach: GET /gm/me em 404 — mestre sem perfil.
-    const { result } = renderHook(() =>
-      useTableEditor({ initialData: makeValidState(), onPublished: vi.fn() }),
-    );
-    await waitFor(() => expect(result.current.gmProfileLoading).toBe(false));
+    const result = await renderEditorCarregado();
 
     let synced: boolean | undefined;
     await act(async () => {
@@ -1535,42 +1472,20 @@ describe('Fase 6 — herança de VTT e idioma (T6.4, R7)', () => {
 
 describe('Fase 6 — prévia do parser: marcas e sinais (T6.2, R5)', () => {
   it('prévia do parser sem mudança de preço mantém o pacote espelhado do avulso', async () => {
-    const { result } = renderHook(() =>
-      useTableEditor({ initialData: makeValidState(), onPublished: vi.fn() }),
-    );
-
-    act(() => result.current.editPriceField('priceValue', '12,50'));
-    expect(result.current.state.priceValueMonthly).toBe('12,50');
+    const result = renderComPrecoEspelhado();
 
     // A prévia não traz preço: os valores atuais ficam e o espelho precisa seguir valendo.
-    await act(async () => {
-      result.current.applyParserPreview(
-        { ...result.current.state, parseCaseId: 'case-2' },
-        ['title'],
-        null,
-      );
-    });
+    await aplicarPrevia(result, ['title'], 'case-2');
 
     act(() => result.current.editPriceField('priceValue', '15'));
     expect(result.current.state.priceValueMonthly).toBe('15');
   });
 
   it('pacote que o anúncio traz com o mesmo valor espelhado não segue mais o avulso', async () => {
-    const { result } = renderHook(() =>
-      useTableEditor({ initialData: makeValidState(), onPublished: vi.fn() }),
-    );
-
-    act(() => result.current.editPriceField('priceValue', '12,50'));
-    expect(result.current.state.priceValueMonthly).toBe('12,50');
+    const result = renderComPrecoEspelhado();
 
     // O anúncio traz o pacote com o mesmo valor: é dado do anúncio, não espelho.
-    await act(async () => {
-      result.current.applyParserPreview(
-        { ...result.current.state, parseCaseId: 'case-3' },
-        ['priceValueMonthly'],
-        null,
-      );
-    });
+    await aplicarPrevia(result, ['priceValueMonthly'], 'case-3');
 
     act(() => result.current.editPriceField('priceValue', '15'));
     expect(result.current.state.priceValueMonthly).toBe('12,50');
