@@ -86,7 +86,7 @@ describe('FilterDrawer — contrato modal da spec 094', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('Aplicar é neutro, não laranja da marca (spec 108 §3)', () => {
+  it('Aplicar usa o par sólido da marca, igual a Buscar (spec 108 §3)', () => {
     render(
       <FilterDrawer isOpen onClose={vi.fn()} onClear={vi.fn()} onApply={vi.fn()}>
         <p>Conteúdo</p>
@@ -94,9 +94,9 @@ describe('FilterDrawer — contrato modal da spec 094', () => {
     );
 
     const classe = screen.getByRole('button', { name: 'Aplicar' }).className;
-    expect(classe).toContain('bg-[var(--fg)]');
-    expect(classe).toContain('text-[var(--surface)]');
-    expect(classe).not.toContain('brand-solid');
+    expect(classe).toContain('bg-[var(--brand-solid)]');
+    expect(classe).toContain('text-[var(--brand-solid-fg)]');
+    expect(classe).toContain('hover:bg-[var(--brand-solid-hover)]');
   });
 
   it('remove Aplicar e Limpar da navegação enquanto aplica', () => {

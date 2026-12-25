@@ -33,7 +33,7 @@ export function SealToggle({ active, onClick, variant, icon, children, activeCla
 
   const inactive = {
     pill: 'bg-white/10 text-white/70 hover:bg-white/20',
-    toolbar: 'border-transparent bg-[var(--surface)] text-[var(--fg-muted)] hover:border-transparent hover:bg-[var(--surface-strong)]',
+    toolbar: 'border-[var(--fg-faint)] bg-[var(--surface-subtle)] text-[var(--fg-muted)] hover:border-[var(--fg-muted)] hover:bg-[var(--surface-strong)]',
     drawer: 'border-white/10 bg-[#13213f] text-white/70',
   }[variant];
 

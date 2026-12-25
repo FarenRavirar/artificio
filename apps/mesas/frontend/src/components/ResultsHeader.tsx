@@ -54,7 +54,7 @@ export function ResultsHeader({ count, sort, onSortChange, isLoading, hasMore }:
           id="sort-select"
           value={sort}
           onChange={(e) => onSortChange(e.target.value)}
-          className="app-select"
+          className="h-11 min-w-0 rounded-lg border border-[var(--fg-faint)] bg-[var(--surface-subtle)] px-3 text-sm text-[var(--fg)] outline-none transition-colors hover:border-[var(--fg-muted)] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)]"
         >
           {SORT_OPTIONS.map(({ value, label }) => (
             <option key={value} value={value}>{label}</option>

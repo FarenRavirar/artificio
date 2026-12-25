@@ -61,7 +61,7 @@ function chipClassName(isSelected: boolean, isEmpty: boolean): string {
   if (isSelected) {
     return `${base} border-[var(--state-brand-line)] bg-[var(--state-brand-bg)] text-[var(--state-brand-fg)]`;
   }
-  return `${base} border-transparent bg-[var(--surface)] text-[var(--fg-muted)] hover:bg-[var(--surface-strong)]`;
+  return `${base} border-[var(--fg-faint)] bg-[var(--surface-subtle)] text-[var(--fg-muted)] hover:border-[var(--fg-muted)] hover:bg-[var(--surface-strong)]`;
 }
 
 type ChipGroupProps<T extends string> = Readonly<{
