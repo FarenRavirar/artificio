@@ -172,6 +172,23 @@ describe('GET /api/v1/tables/:slug — visibilidade pública', () => {
     expect(response.body.data.closed_by_name).toBe('Admin Silva');
   });
 
+  it('mesa de anunciante arquivada pela administração mostra o admin, não o mestre anunciado', async () => {
+    dbMocks.executeTakeFirst
+      .mockResolvedValueOnce({
+        ...visibleTable,
+        archived_at: new Date('2026-07-28T01:00:00.000Z'),
+        archived_by: 'admin-1',
+        closed_reason: 'admin',
+        gm_user_id: 'user-1',
+        publisher_role: 'announcer',
+        actual_gm_name: 'Mestre Anunciado',
+      })
+      .mockResolvedValueOnce({ nickname: null, display_name: 'Admin Silva', username: 'admin' });
+
+    const response = await request(makeApp()).get('/api/v1/tables/mesa-publica');
+    expect(response.body.data.closed_by_name).toBe('Admin Silva');
+  });
+
   // Autor sem perfil: cai no username. O fallback antigo citava `u.name`, coluna
   // que `users` não tem — em produção a consulta devolvia 500 (2026-10-12).
   it('autor sem nome de exibição cai no username', async () => {

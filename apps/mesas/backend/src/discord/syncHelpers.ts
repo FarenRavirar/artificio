@@ -15,6 +15,7 @@ import { sanitizeNullableUserMarkdown } from '../utils/userMarkdown.js';
 import { destroyAssetResult } from '@artificio/media';
 import { separateTableSourceId } from './separateTableSourceId.js';
 import { z } from 'zod';
+import { resolveAnnouncerGm } from '../utils/announcerGm.js';
 
 export class DraftNotFoundError extends Error {
   constructor(draftId: string) {
@@ -459,7 +460,8 @@ export function buildTableDraftFields(
     requires_camera: t.requires_camera ?? false,
     requires_microphone: t.requires_microphone ?? false,
     session_zero_free: t.session_zero_free ?? false,
-    actual_gm_name: gmName,
+    // Spec 108 §7.5: nome válido vence e desliga a marca. Sem nome nem marca o guard do sync já barrou.
+    ...(resolveAnnouncerGm(gmName, draft.table.gm_omitted === true) ?? { actual_gm_name: null, gm_omitted: false }),
     // Bug reportado pelo mantenedor 2026-07-08: mesa sincronizada do Discord
     // nascia marcada como "Covil do Lich" sem checagem de origem — draft não
     // carrega esse dado, badge deve ser opt-in manual do admin (PUT
@@ -730,7 +732,7 @@ export interface SyncDraftCoreConfig {
   requireFk: boolean;
   getSourceId: (message: Record<string, unknown>) => string;
   getSourceUrl: (message: Record<string, unknown>) => string | null;
-  getGmName: (payload: ImportTableDraft, adminDisplayName?: string) => string | null;
+  getGmName: (payload: ImportTableDraft) => string | null;
   ValidationError: new (missingFields: string[]) => Error;
 }
 
@@ -987,7 +989,6 @@ async function finalizeSyncedDraft(trx: Transaction<Database>, input: FinalizeSy
 export async function syncDraftToTable(
   draftId: string,
   config: SyncDraftCoreConfig,
-  adminDisplayName?: string,
   options: SyncDraftOptions = {},
 ): Promise<{ tableId: string; created: boolean }> {
   const draft = await db
@@ -1032,16 +1033,16 @@ export async function syncDraftToTable(
     throw new config.ValidationError(missingFields);
   }
 
-  const gmName = config.getGmName(payload, adminDisplayName);
+  const gmName = config.getGmName(payload);
 
   // CHECK tables_announcer_requires_name (Postgres): publisher_role='announcer'
   // (sempre, nesse pipeline) exige actual_gm_name não-nulo com >=2 chars após
-  // trim. gmName vem de payload.source.author_name (Discord API não garante
-  // presença) ou adminDisplayName — nenhum dos dois validado antes. Sem esse
+  // trim. gmName vem de raw_gm_name (texto ou edição do editor), que não é validado antes. Sem esse
   // check, insert quebrava com 500 do Postgres em vez de 422 com mensagem
   // clara (achado do mantenedor 2026-07-08, mesma classe do bug age_rating).
   // Conta code points como o `char_length` do Postgres: "𝑻".length é 2 em JS e 1 no banco.
-  if (!gmName || [...gmName.trim()].length < 2) {
+  // Spec 108 §7.5: sem nome válido, só passa com a marca explícita `gm_omitted` (opção do editor).
+  if (!resolveAnnouncerGm(gmName, payload.table.gm_omitted === true)) {
     throw new config.ValidationError(['gm_name']);
   }
 

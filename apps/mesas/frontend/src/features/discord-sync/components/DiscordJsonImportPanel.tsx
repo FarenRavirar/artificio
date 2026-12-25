@@ -4,6 +4,7 @@ import { useJsonImport } from '../hooks/useJsonImport';
 import { formatFileSize } from '../draftFormUtils';
 import { ImportResultGrid } from './ImportResultGrid';
 import { ImportAnalysisProgress } from './ImportAnalysisProgress';
+import { ImportOptionToggles } from './ImportOptionToggles';
 import { JsonPreviewCard } from './JsonPreviewCard';
 import { FileDropzone } from "@artificio/ui";
 import { discordSyncApi, type ReparsePendingResult } from '../api/discordSyncApi';
@@ -66,43 +67,14 @@ export function DiscordJsonImportPanel({ onNavigateToDrafts }: DiscordJsonImport
           O sistema vai importar as mensagens para revisão.
         </p>
 
-        {/* DEB-058-XX: filtro funcional de mesa paga — antes não existia
-            controle real na UI, mesa paga sempre virava draft mesmo com
-            mecanismo de detecção de price_type já funcionando no parser. */}
-        <label className="flex items-center gap-2 text-sm text-white/70 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={acceptPaidTables}
-            onChange={(e) => setAcceptPaidTables(e.target.checked)}
-            className="h-4 w-4 accent-blue-600"
-          />
-          Incluir mesas pagas na importação
-        </label>
-        {!acceptPaidTables && (
-          <p className="text-white/40 text-xs">
-            Mesas identificadas como pagas serão ignoradas (não viram rascunho).
-          </p>
-        )}
-
-        {/* Achado do mantenedor 2026-07-08: movido de DiscordDraftReviewTable
-            (era só filtro de exibição pós-import) pra opção real de import —
-            mesa sem contato explícito publicado no anúncio nunca vira draft.
-            Independe de usuário Discord (host_discord_id é só fallback técnico
-            de autoria, não é contato que o mestre divulgou de propósito). */}
-        <label className="flex items-center gap-2 text-sm text-white/70 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={requireExplicitContact}
-            onChange={(e) => setRequireExplicitContact(e.target.checked)}
-            className="h-4 w-4 accent-blue-600"
-          />
-          Importar só mesas com contato confirmado
-        </label>
-        {requireExplicitContact && (
-          <p className="text-white/40 text-xs">
-            Mesas sem contato explícito (Discord, WhatsApp, formulário etc.) publicado no anúncio serão ignoradas.
-          </p>
-        )}
+        {/* DEB-058-XX: filtro funcional de mesa paga — antes não existia controle real na UI.
+            "Só contato confirmado" (achado 2026-07-08): mesa sem contato explícito no anúncio não vira draft. */}
+        <ImportOptionToggles
+          acceptPaidTables={acceptPaidTables}
+          onAcceptPaidTablesChange={setAcceptPaidTables}
+          requireExplicitContact={requireExplicitContact}
+          onRequireExplicitContactChange={setRequireExplicitContact}
+        />
 
         {selectedFile ? (
           <div className="flex items-center gap-2 bg-blue-900/30 border border-blue-600/30 rounded-lg px-3 py-2">

@@ -2,7 +2,8 @@ import type {
   InboxDraft,
   InboxDraftSummary,
   InboxDraftStatus,
-  InboxImportResult,
+  InboxImportStart,
+  InboxPreviewResult,
   InboxCorrectionResult,
   InboxSyncResult,
   InboxMetrics,
@@ -26,18 +27,21 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   return (data as Record<string, unknown>).data as T;
 }
 
-const inboxImportDraftSchema = z.object({
-  id: z.string(),
-  title: z.string().nullable(),
-  status: z.string(),
-  confidence: z.coerce.number().nullable(),
-  missing_fields: z.array(z.string()),
+const inboxImportStartSchema = z.object({
+  segments_found: z.number(),
+  run: z.object({ id: z.string(), status: z.literal('running') }),
 });
 
-const inboxImportResultSchema = z.object({
+const inboxPreviewResultSchema = z.object({
   segments_found: z.number(),
-  drafts_created: z.number(),
-  drafts: z.array(inboxImportDraftSchema),
+  rows: z.array(z.object({
+    hash: z.string(),
+    title: z.string().nullable(),
+    system: z.string().nullable(),
+    gm: z.string().nullable(),
+    situacao: z.enum(['importavel', 'ja_importado', 'recusado']),
+    motivo: z.string().nullable(),
+  })),
 });
 
 const inboxDraftSummarySchema = z.object({
@@ -103,8 +107,8 @@ const inboxMetricsSchema = z.object({
   })),
 });
 
-function parseInboxImportResult(value: unknown): InboxImportResult {
-  const parsed = inboxImportResultSchema.safeParse(value);
+function parseInboxImportStart(value: unknown): InboxImportStart {
+  const parsed = inboxImportStartSchema.safeParse(value);
   if (!parsed.success) throw new Error('Resposta de importação em formato inesperado.');
   return parsed.data;
 }
@@ -146,11 +150,32 @@ function parseInboxMetrics(value: unknown): InboxMetrics {
 }
 
 export const inboxApi = {
-  importText: async (text: string, titleHint?: string): Promise<InboxImportResult> =>
-    parseInboxImportResult(await apiFetch<unknown>('/import-text', {
+  /** Prévia sem gravar nada (spec 108 R4). */
+  previewText: async (
+    text: string,
+    titleHint: string | undefined,
+    options: { acceptPaidTables?: boolean; requireExplicitContact?: boolean } = {},
+  ): Promise<InboxPreviewResult> => {
+    const parsed = inboxPreviewResultSchema.safeParse(await apiFetch<unknown>('/import-text/preview', {
       method: 'POST',
-      body: JSON.stringify({ text, title_hint: titleHint }),
-    })),
+      body: JSON.stringify({ text, title_hint: titleHint, ...options }),
+    }));
+    if (!parsed.success) throw new Error('Prévia em formato inesperado.');
+    return parsed.data;
+  },
+
+  /** Grava só os blocos marcados (hashes da prévia). 202: acompanhar a rodada em GET /import-json/runs/:id. */
+  importText: async (
+    text: string,
+    titleHint: string | undefined,
+    options: { acceptPaidTables?: boolean; requireExplicitContact?: boolean; selectedHashes: string[] },
+  ): Promise<InboxImportStart> => {
+    const { selectedHashes, ...flags } = options;
+    return parseInboxImportStart(await apiFetch<unknown>('/import-text', {
+      method: 'POST',
+      body: JSON.stringify({ text, title_hint: titleHint, ...flags, selected_hashes: selectedHashes }),
+    }));
+  },
 
   listDrafts: async (params?: { status?: InboxDraftStatus; limit?: number; offset?: number; origin?: string }) => {
     const qs = new URLSearchParams();

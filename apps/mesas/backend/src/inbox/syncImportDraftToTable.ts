@@ -20,19 +20,16 @@ export const inboxSyncConfig: SyncDraftCoreConfig = {
   requireFk: true,
   getSourceId: (message) => message.id as string,
   getSourceUrl: () => null,
-  // Requisito 7 (spec 079): admin logado editando o draft (adminDisplayName)
-  // continua tendo prioridade máxima — é confirmação humana explícita. Abaixo
-  // disso, prefere o nome extraído do texto do anúncio (raw_gm_name) sobre o
-  // autor da mensagem (que em texto colado manual é sempre null de qualquer
-  // forma — textToRawMessage não inventa metadado Discord).
-  getGmName: (payload, adminDisplayName) => adminDisplayName ?? payload.table.raw_gm_name ?? payload.source.author_name ?? null,
+  // Spec 108 R5 (§7.5): o nome do mestre é só o do rascunho (raw_gm_name, já com a
+  // edição do editor). Nunca o admin logado nem o autor da
+  // mensagem (author_name): quem publica o anúncio não é o mestre dele.
+  getGmName: (payload) => payload.table.raw_gm_name ?? null,
   ValidationError: DraftSyncValidationError,
 };
 
 export async function syncImportDraftToTable(
   draftId: string,
-  adminDisplayName?: string,
   options: SyncDraftOptions = {},
 ): Promise<SyncResult> {
-  return syncDraftToTable(draftId, inboxSyncConfig, adminDisplayName, options);
+  return syncDraftToTable(draftId, inboxSyncConfig, options);
 }

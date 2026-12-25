@@ -1,5 +1,5 @@
 /** Frontend: respostas do Discord Sync API. Discord-only — inbox tem API própria. */
-export type DiscordImportSourceKind = 'discord_bot' | 'discord_chat_exporter_json';
+export type DiscordImportSourceKind = 'discord_bot' | 'discord_chat_exporter_json' | 'manual_paste';
 export type DiscordSourceChannelType = 'text' | 'announcement' | 'forum';
 export type DiscordImportMessageStatus = 'pending' | 'parsed' | 'needs_review' | 'synced' | 'ignored' | 'error';
 export type DiscordImportDraftStatus = 'draft' | 'ready' | 'needs_review' | 'synced' | 'rejected';

@@ -371,11 +371,9 @@ function draftComparable(draftRow: DraftRow): DuplicateComparable | null {
   const draftTable = tablePayload as Record<string, unknown>;
   const title = readString(draftTable, 'title');
   if (!title) return null;
-  // Mesma fonte de nome de GM que o sync usa (syncHelpers getGmName: raw_gm_name ?? author_name).
-  // Uma chave só: divulgador com mestres diferentes não pode casar pelo autor.
-  const rawSource = (payload as Record<string, unknown>).source;
-  const authorName = rawSource && typeof rawSource === 'object' ? readString(rawSource as Record<string, unknown>, 'author_name') : null;
-  const gmKey = gmNameKey(readString(draftTable, 'raw_gm_name') ?? authorName);
+  // Mesma fonte de nome de GM que o sync usa (spec 108 R5: só raw_gm_name, sem autor da mensagem).
+  // Divulgador com mestres diferentes não pode casar pelo autor.
+  const gmKey = gmNameKey(readString(draftTable, 'raw_gm_name'));
   return {
     id: draftRow.draft_id ?? draftRow.parse_case_id,
     title,

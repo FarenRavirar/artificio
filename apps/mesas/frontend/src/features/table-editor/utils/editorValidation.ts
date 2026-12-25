@@ -148,7 +148,7 @@ export function isFieldFilled(fieldId: string, state: TableEditorState): boolean
     case 'contacts':
       return state.contacts.some((c) => c.value.trim().length > 0);
     case 'actualGmName':
-      return state.actualGmName.trim().length > 0;
+      return state.actualGmName.trim().length > 0 || state.gmOmitted;
     case 'gamePlatformCustom':
       return state.gamePlatformCustom.trim().length > 0;
     case 'communicationPlatformCustom':
@@ -312,7 +312,7 @@ function contactsError(state: TableEditorState): string | null {
 
 function actualGmNameError(state: TableEditorState): string | null {
   if (state.publisherRole !== 'announcer') return null;
-  if (!state.actualGmName.trim()) {
+  if (!state.actualGmName.trim() && !state.gmOmitted) {
     return 'Nome do mestre obrigatório quando você é apenas anunciante';
   }
   return null;

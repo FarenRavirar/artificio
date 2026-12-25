@@ -120,7 +120,7 @@ const discordMessageSchema = z.object({
   message_created_at: z.string().nullable(),
   message_edited_at: z.string().nullable(),
   content_hash: z.string(),
-  source_kind: z.enum(['discord_bot', 'discord_chat_exporter_json']),
+  source_kind: z.enum(['discord_bot', 'discord_chat_exporter_json', 'manual_paste']),
   status: z.enum(['pending', 'parsed', 'needs_review', 'synced', 'ignored', 'error']),
   parse_error: z.string().nullable(),
   created_at: z.string(),

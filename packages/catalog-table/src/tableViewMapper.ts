@@ -145,7 +145,8 @@ function generateVisibilityConfig(table: TableDetail): VisibilityConfig {
     showSchedules: (table.schedules?.length ?? 0) > 0
       || table.schedule_day_status === 'to_define'
       || table.schedule_time_status === 'to_define',
-    showMaster: !!table.table_gm_bio || !!table.master_display_name,
+    // Spec 108 §7.5: em mesa de anunciante o mestre é `actual_gm_name`; a sobrescrita da mesa e o perfil de quem publicou não valem.
+    showMaster: !!table.table_gm_bio || !!(table.publisher_role === 'announcer' ? table.actual_gm_name : table.master_display_name),
     showFullDetails: true, // Pode ser controlado por variant no futuro
     compact: false, // Pode ser controlado por variant no futuro
   };
@@ -270,7 +271,10 @@ export function mapTableToView(table: TableDetail): TableViewModel {
     scenario: table.scenario_name ?? undefined,
 
     // Mestre
-    masterName: table.master_display_name ?? table.gm_display_name ?? undefined,
+    // Spec 108 §7.5: mesa de anunciante mostra só `actual_gm_name`; sem ele, nada (nunca quem publicou).
+    masterName: table.publisher_role === 'announcer'
+      ? table.actual_gm_name ?? undefined
+      : table.master_display_name ?? table.gm_display_name ?? undefined,
     masterSlug: table.gm_slug ?? undefined,
     masterAvatar: table.gm_avatar_url ?? undefined,
     // CORREÇÃO A-MED-01 / C-MED-02: Fallback entre bio específica da mesa e bio global do perfil

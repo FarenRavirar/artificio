@@ -46,6 +46,7 @@ const form: DraftForm = {
   scenario_id: '',
   vtt_platform_id: '',
   communication_platform_id: '',
+  gm_omitted: false,
 };
 
 function renderTab(overrides: Partial<ComponentProps<typeof DraftEditorTab>> = {}) {
@@ -178,5 +179,34 @@ describe('DraftEditorTab', () => {
     fireEvent.click(screen.getByRole('button', { name: /criar agora/i }));
 
     expect(screen.getByLabelText('Nome sugerido')).toHaveValue('Shadowdark');
+  });
+
+  it('checkbox "Publicar sem mestre" marca a opção e limpa o nome digitado', () => {
+    const onUpdateForm = vi.fn();
+    renderTab({ form: { ...form, raw_gm_name: 'Mestre X' }, onUpdateForm });
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Publicar sem mestre/ }));
+
+    expect(onUpdateForm).toHaveBeenCalledWith('gm_omitted', true);
+    expect(onUpdateForm).toHaveBeenCalledWith('raw_gm_name', '');
+  });
+
+  it('com a opção marcada, o campo do nome fica desabilitado; desmarcar devolve o campo', () => {
+    const onUpdateForm = vi.fn();
+    renderTab({ form: { ...form, gm_omitted: true }, onUpdateForm });
+
+    expect(screen.getByPlaceholderText('Ex: Mestre Arandur')).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Publicar sem mestre/ }));
+    expect(onUpdateForm).toHaveBeenCalledWith('gm_omitted', false);
+  });
+
+  it('digitar nome desfaz a opção de publicar sem mestre', () => {
+    const onUpdateForm = vi.fn();
+    renderTab({ onUpdateForm });
+
+    fireEvent.change(screen.getByPlaceholderText('Ex: Mestre Arandur'), { target: { value: 'Mestre Y' } });
+
+    expect(onUpdateForm).toHaveBeenCalledWith('raw_gm_name', 'Mestre Y');
+    expect(onUpdateForm).toHaveBeenCalledWith('gm_omitted', false);
   });
 });

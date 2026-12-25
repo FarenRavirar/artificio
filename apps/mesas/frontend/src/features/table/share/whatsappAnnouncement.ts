@@ -420,7 +420,13 @@ export function buildWhatsAppTableAnnouncement(
   const priceType = formatPriceType(table.price_type);
   const header = joinNonEmpty([systemName, title, tableType, priceType], ' - ');
   const synopsis = cleanText(table.synopsis_narrative) || cleanText(table.synopsis) || cleanText(table.description);
-  const aboutMaster = cleanText(table.table_gm_bio) || cleanText(table.gm_bio_long);
+  // Spec 108 §7.5: em mesa de anunciante a bio do perfil é de quem publicou; só vale a da mesa.
+  const isAnnouncer = table.publisher_role === 'announcer';
+  const aboutMaster = cleanText(table.table_gm_bio) || (isAnnouncer ? '' : cleanText(table.gm_bio_long));
+  // Mesa de anunciante: o mestre é `actual_gm_name`; sem ele a linha é omitida, nunca o nome de quem publicou.
+  const masterLine = isAnnouncer
+    ? cleanText(table.actual_gm_name)
+    : cleanText(table.master_display_name) || cleanText(table.gm_display_name) || cleanText(table.actual_gm_name);
   const aboutTable = buildAboutTable(table, synopsis);
   const publicUrl = buildPublicTableUrl(table, options.publicOrigin);
 
@@ -434,7 +440,7 @@ export function buildWhatsAppTableAnnouncement(
     `▬ Faixa Etária: ${formatAgeRating(table.age_rating)}`,
     `▬ Local do Jogo: ${formatModality(table)}`,
     `▬ Plataformas: ${formatPlatforms(table)}`,
-    `▬ Mestre: ${cleanText(table.master_display_name) || cleanText(table.gm_display_name) || cleanText(table.actual_gm_name)}`,
+    ...(isAnnouncer && !masterLine ? [] : [`▬ Mestre: ${masterLine}`]),
     `▬ Estilo: ${joinNonEmpty([table.style_text, table.setting_name, ...(table.setting_styles ?? [])])}`,
     `▬ Duração: ${formatDuration(table)}`,
     `▬ Mesa: ${priceType}`,

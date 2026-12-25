@@ -174,13 +174,14 @@ router.get('/perfis/:slug', publicRateLimiter, optionalAuth, async (req: Request
           SELECT COUNT(*)::int
           FROM tables public_table
           WHERE public_table.gm_id = gm.id
+            AND public_table.publisher_role <> 'announcer'
             AND public_table.status = 'active'
             AND public_table.archived_at IS NULL
             AND ${importedTableIsCurrentSql('public_table')}
         )`.as('tables_count'),
         // T9.1 (spec 081): "mesas hospedadas" = total histórico (inclui encerradas/canceladas),
         // diferente de tables_count acima (só ativas, usado na sidebar de detalhes rápidos).
-        sql<number>`(SELECT COUNT(*)::int FROM tables WHERE gm_id = gm.id)`.as('tables_hosted_count'),
+        sql<number>`(SELECT COUNT(*)::int FROM tables WHERE gm_id = gm.id AND publisher_role <> 'announcer')`.as('tables_hosted_count'),
         // T9.1: "anos na plataforma" — calculado via created_at do perfil GM, DIFERENTE
         // de gm.experience_years (autodeclarado pelo mestre no formulário, achado D2
         // da investigação): não fundir os dois campos na UI.
@@ -284,6 +285,8 @@ router.get('/perfis/:slug', publicRateLimiter, optionalAuth, async (req: Request
         't.system_id',
       ])
       .where('t.gm_id', '=', gm.id)
+      // Spec 108 §7.5: mesa de anunciante não entra no perfil de quem publicou.
+      .where('t.publisher_role', '<>', 'announcer')
       .where('t.status', '=', 'active')
       .where('t.archived_at', 'is', null) // D-MESAS1: arquivadas somem do perfil público do mestre
       // Mesma regra de isPublicTable aplicada no catálogo (routes/tables.ts):

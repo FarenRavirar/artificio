@@ -307,11 +307,13 @@ export function editorStateToPayload(
     ...schedule,
     contacts: validContacts,
     publisher_role: state.publisherRole,
-    actual_gm_name: state.publisherRole === 'announcer' ? state.actualGmName : null,
+    // Nome vazio vai como null: '' cai no refine de 2 caracteres do PUT. Sem nome, o PUT decide pela marca salva.
+    actual_gm_name: state.publisherRole === 'announcer' && state.actualGmName.trim() ? state.actualGmName : null,
     // T4.0p (A19): herança do perfil. NÃO editado → chave OMITIDA (a mesa
     // espelha o perfil; ausente preserva o salvo no PUT). Editado → valor
     // gravado na mesa; o perfil não é tocado por nenhum destes caminhos.
-    ...(state.masterDisplayName && !omitInherited?.has('masterDisplayName')
+    // Spec 108 §7.5: mesa de anunciante não grava sobrescrita de mestre; o mestre é `actual_gm_name`.
+    ...(state.masterDisplayName && state.publisherRole !== 'announcer' && !omitInherited?.has('masterDisplayName')
       ? { master_display_name: state.masterDisplayName }
       : {}),
     ...(state.tableGmBio && !omitInherited?.has('tableGmBio')
@@ -684,6 +686,7 @@ export function mapApiToEditorState(apiData: unknown): EditorInitialData {
 
     publisherRole: data.publisher_role === 'announcer' ? 'announcer' : 'gm',
     actualGmName: stringValue(data, 'actual_gm_name'),
+    gmOmitted: data.gm_omitted === true,
     masterDisplayName: stringValue(data, 'master_display_name'),
     tableGmBio: stringValue(data, 'table_gm_bio'),
     contacts: mapContacts(data),

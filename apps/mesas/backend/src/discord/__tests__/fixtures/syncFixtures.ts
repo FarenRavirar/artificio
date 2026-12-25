@@ -12,6 +12,7 @@ export const payload = {
   table: {
     title: 'Maldição de Strahd', description: 'Texto', system_id: 'sys', type: 'campanha', modality: 'online',
     price_type: 'gratuita', slots_total: 4, host_discord_id: '1', day_of_week: 'to_define', start_time: null,
+    raw_gm_name: 'Napion',
   },
   source: { author_name: 'Napion' },
   missing_fields: [],

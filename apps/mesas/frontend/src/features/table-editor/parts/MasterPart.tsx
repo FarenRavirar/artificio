@@ -83,7 +83,7 @@ export function MasterPart({ api, userName }: MasterPartProps) {
           <TextInput
             id="actualGmName"
             value={state.actualGmName}
-            onChange={(e) => patch({ actualGmName: e.target.value })}
+            onChange={(e) => patch({ actualGmName: e.target.value, ...(e.target.value.trim() ? { gmOmitted: false } : {}) })}
             onBlur={() => validateFieldOnBlur('actualGmName')}
             invalid={!!errors.actualGmName}
             placeholder="Ex: Mestre Arandur"

@@ -444,3 +444,26 @@ describe('vagas: uma conta só', () => {
     expect(buildWhatsAppTableAnnouncement(table)).toContain(`▬ Nº de Vagas: ${expected}`);
   });
 });
+
+// Spec 108 §7.5: mesa de anunciante. O mestre é o do anúncio (actual_gm_name); quem publicou
+// (gm_display_name, gm_bio_long, master_display_name legado) nunca aparece como mestre.
+describe('buildWhatsAppTableAnnouncement — mesa de anunciante (spec 108 §7.5)', () => {
+  it('mostra actual_gm_name como mestre, mesmo com sobrescrita e perfil de quem publicou', () => {
+    const text = buildWhatsAppTableAnnouncement(makeTable({ publisher_role: 'announcer', actual_gm_name: 'Mestre Real' }));
+    expect(text).toContain('▬ Mestre: Mestre Real');
+    expect(text).not.toContain('Mestre Anunciante');
+    expect(text).not.toContain('Mestre Público');
+  });
+
+  it('sem actual_gm_name omite a linha do mestre e não usa o nome de quem publicou', () => {
+    const text = buildWhatsAppTableAnnouncement(makeTable({ publisher_role: 'announcer', actual_gm_name: null }));
+    expect(text).not.toContain('▬ Mestre:');
+    expect(text).not.toContain('Mestre Público');
+    expect(text).not.toContain('Mestre Anunciante');
+  });
+
+  it('não usa a bio global do perfil de quem publicou em "Sobre o Mestre"', () => {
+    const text = buildWhatsAppTableAnnouncement(makeTable({ publisher_role: 'announcer', table_gm_bio: null }));
+    expect(text).not.toContain('Bio global do mestre.');
+  });
+});

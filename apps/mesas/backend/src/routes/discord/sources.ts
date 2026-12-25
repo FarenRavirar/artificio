@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { db } from '../../db/index.js';
 import { requireAdmin } from '../../middleware/auth.js';
+import { isTextoColadoSource, TEXTO_COLADO_SOURCE_ID } from '../../discord/textoColado.js';
 
 const router = Router();
 
@@ -23,9 +24,11 @@ const updateSourceSchema = z.object({
 // GET /sources
 router.get('/', requireAdmin, async (_req: Request, res: Response) => {
   try {
+    // Origem "Texto colado (admin)" não é canal do Discord: fica fora da lista de fontes.
     const sources = await db
       .selectFrom('discord_import_sources')
       .selectAll()
+      .where('id', '<>', TEXTO_COLADO_SOURCE_ID)
       .orderBy('created_at', 'desc')
       .execute();
     return res.json({ data: sources });
@@ -76,6 +79,13 @@ router.patch('/:id', requireAdmin, async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Nenhum dado para atualizar.' });
   }
   try {
+    const current = await db
+      .selectFrom('discord_import_sources')
+      .select(['id', 'channel_id'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    if (!current) return res.status(404).json({ error: 'Fonte não encontrada.' });
+    if (isTextoColadoSource(current)) return res.status(409).json({ error: 'Origem do texto colado não é editável.' });
     const [source] = await db
       .updateTable('discord_import_sources')
       .set({ ...parsed.data, updated_at: new Date() })
@@ -96,10 +106,12 @@ router.delete('/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const source = await db
       .selectFrom('discord_import_sources')
-      .select('id')
+      .select(['id', 'channel_id'])
       .where('id', '=', id)
       .executeTakeFirst();
     if (!source) return res.status(404).json({ error: 'Fonte não encontrada.' });
+    // Apagar a origem do texto colado levaria junto (CASCADE) todas as colagens e rascunhos.
+    if (isTextoColadoSource(source)) return res.status(409).json({ error: 'Origem do texto colado não pode ser removida.' });
     await db.deleteFrom('discord_import_sources').where('id', '=', id).execute();
     return res.json({ data: { message: 'Fonte removida.' } });
   } catch (error: unknown) {

@@ -1,19 +1,15 @@
 import { Router, Response, Request } from 'express';
-import { carregarMapeamentos, observarIdsDoAnuncio, registrarObservacoes } from '../../discord/roleMappings.js';
 import { z } from 'zod';
 import { sql, type Selectable } from 'kysely';
 import { db } from '../../db/index.js';
 import type {
-  DiscordRoleMapping,
   DiscordSourceChannelType,
   DiscordImportMessagesTable,
   DiscordImportMessageStatus,
   NewDiscordImportRun,
 } from '../../db/types.js';
-import type { MatchEntry } from '../../discord/parseDiscordAnnouncement.js';
 import {
   normalizeDiscordTableDraft,
-  parseDiscordAnnouncement,
   normalizeDraftPayload,
   normalizeImportTableDraft,
   assertDraftReadyTransition,
@@ -30,9 +26,9 @@ import { attachAiSuggestions, buildAiSuggestionFields } from '../../discord/aiSu
 import {
   lookupLearningRules,
   recordLearningRuleApplications,
-  loadActiveLabelAliases,
   ENTITY_HINT_FIELDS,
 } from '../../discord/learningRules.js';
+import { parseDiscordRawMessage, type ParsedDiscordRaw, type ParserPlatformCatalogs } from '../../discord/parseDiscordRawMessage.js';
 import {
   processLearningFeedbackCorrection,
   retryLearningFeedbackForDraft,
@@ -48,15 +44,14 @@ import {
 import { loadRetrievalContextForCurrent } from '../../discord/parseRetrieval.js';
 import { DiscordChatExporterValidationError } from '../../discord/chatExporterAdapter.js';
 import { DiscordSettingsSecretUnavailableError } from '../../discord/settingsCrypto.js';
-import { loadSystemsForParser, loadVttPlatformsForParser, loadCommunicationPlatformsForParser, loadScenariosForParser, asJsonbArray } from '../../discord/shared.js';
+import { loadSystemsForParser, asJsonbArray } from '../../discord/shared.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import { notifyAdmins } from '../../services/adminNotifications.js';
 import { patchDraftSchema, correctionSchema } from '../inbox/utils.js';
 
-/** Catálogos de VTT/comunicação pré-carregados, reaproveitados por várias mensagens
- * do mesmo batch (evita N+1 de query por mensagem). Compartilhado por
- * parseDiscordMessage, processDiscordMessageToDraft e reparseOneMessage. */
-export type ParserPlatformCatalogs = { vttPlatforms?: MatchEntry[]; communicationPlatforms?: MatchEntry[]; scenarios?: MatchEntry[] };
+// ParserPlatformCatalogs: catálogos de VTT/comunicação pré-carregados por batch (evita N+1).
+// Mora em discord/parseDiscordRawMessage.ts; reexportado aqui para os callers existentes.
+export type { ParserPlatformCatalogs };
 
 function extractArrayFromRecord(record: Record<string, unknown>): unknown[] | null {
   if (Array.isArray(record.items)) return record.items;
@@ -413,7 +408,7 @@ export async function recordImportRun(counts: {
 
 // ─── T-G7 — registra decisão shadow (o que o sistema teria autoaprovado?) ──
 
-import { classifyConfidence, isHomebrewSystem, extractBodyFromEmbeds } from '../../discord/parseDiscordAnnouncement.js';
+import { classifyConfidence, isHomebrewSystem, type parseDiscordAnnouncement } from '../../discord/parseDiscordAnnouncement.js';
 
 function buildShadowReason(
   tier: ReturnType<typeof classifyConfidence> | null,
@@ -569,13 +564,7 @@ export async function parseDiscordMessage(
   systems?: SystemEntry[],
   replyContext?: string,
   catalogs?: ParserPlatformCatalogs,
-): Promise<{ parsed: NonNullable<ReturnType<typeof parseDiscordAnnouncement>>; normalized: ReturnType<typeof normalizeDiscordTableDraft>; systems: SystemEntry[] } | null> {
-  const sys = systems ?? await loadSystemsForParser();
-  const [vttPlatforms, communicationPlatforms, scenarios] = await Promise.all([
-    catalogs?.vttPlatforms ?? loadVttPlatformsForParser(),
-    catalogs?.communicationPlatforms ?? loadCommunicationPlatformsForParser(),
-    catalogs?.scenarios ?? loadScenariosForParser(),
-  ]);
+): Promise<ParsedDiscordRaw | null> {
   const raw: ImportRawMessage = {
     source_kind: (msg.source_kind ?? 'text') as ImportRawMessage['source_kind'],
     discord_message_id: String(msg.discord_message_id ?? ''),
@@ -594,63 +583,7 @@ export async function parseDiscordMessage(
     message_created_at: msg.message_created_at ? new Date(msg.message_created_at as string) : null,
     message_edited_at: msg.message_edited_at ? new Date(msg.message_edited_at as string) : null,
   };
-  // DEB-052-02: rótulos aprendidos de correção humana (label_alias) — estende
-  // a allowlist fixa sem precisar codificar cada variação. Achado CodeRabbit
-  // (PR #144): escopo de leitura tinha que bater com o de gravação
-  // (`recordLabelAliasFromCorrection` grava com guild+channel+author vindos de
-  // `source`, igual `learningScope` de `enrichDraftWithLlm` abaixo) — só
-  // `guild_id` aqui fazia o scope_hash nunca casar (composite gravado ≠ guild
-  // lido), aliases aprendidos nunca eram encontrados.
-  const labelAliases = await loadActiveLabelAliases({
-    guild_id: raw.discord_guild_id || null,
-    channel_id: raw.discord_channel_id || null,
-    author_id: raw.discord_author_id || null,
-  });
-  // Spec 099 — role/emoji como tag. Duas coisas acontecem aqui, e são
-  // independentes de propósito:
-  //
-  // 1. OBSERVAR: registra o que cada id parece significar, a partir do rótulo
-  //    da linha e do texto ao lado. Isso alimenta a fila de revisão; nada entra
-  //    no draft por conta disso. Falha aqui não pode derrubar o parse — é
-  //    aprendizado, não requisito —, daí o catch silencioso.
-  // 2. APLICAR: traduz os ids já CONFIRMADOS antes da extração, para que
-  //    `Sistema: <@&123>` seja lido como `Sistema: D&D 2024`.
-  const guildId = raw.discord_guild_id || null;
-  const [roleMappings] = await Promise.all([
-    // Sem mapeamento o parse degrada para o comportamento antigo (id some do
-    // texto); com exceção, ele morreria. Recurso opcional não derruba o
-    // caminho principal.
-    carregarMapeamentos(guildId).catch((err: unknown) => {
-      console.warn('[roleMappings] falha ao carregar (parse segue sem tradução):', err);
-      return new Map<string, DiscordRoleMapping>();
-    }),
-    // Observa `content_raw` E os embeds, SOMADOS — não um ou outro. O parser escolhe uma
-    // fonte porque precisa de UM corpo; a observação não escolhe nada, ela só aprende
-    // ids, e todo id visto é evidência. Com `||`, mensagem que tem as duas coisas (corpo
-    // de uma linha + campos no embed, arranjo comum em fórum) nunca ensinava as roles do
-    // embed, e elas não chegavam à fila de revisão. `registrarObservacoes` já deduplica
-    // por id, então id repetido nas duas fontes continua virando uma linha só. Achado do
-    // CodeRabbit.
-    registrarObservacoes(
-      guildId,
-      observarIdsDoAnuncio(
-        [raw.content_raw?.trim() ?? '', extractBodyFromEmbeds(raw.embeds ?? [])]
-          .filter(Boolean)
-          .join('\n'),
-      ),
-      // Id da mensagem: sem ele o contador de ocorrencias nao distingue anuncio novo
-      // de reprocessamento do MESMO anuncio, e a fila de revisao ordena por ele.
-      // Achado do Codex (P2).
-      raw.discord_message_id ?? null,
-    ).catch((err: unknown) => {
-      console.warn('[roleMappings] falha ao registrar observação (parse segue):', err);
-    }),
-  ]);
-
-  const parsed = parseDiscordAnnouncement(raw, sys, replyContext, { vtt: vttPlatforms, communication: communicationPlatforms, scenarios }, labelAliases, roleMappings);
-  if (!parsed) return null;
-  const normalized = normalizeDiscordTableDraft(parsed, sys);
-  return { parsed, normalized, systems: sys };
+  return parseDiscordRawMessage(raw, { systems, catalogs, replyContext, observar: true });
 }
 
 // ─── DEB-048-22 — processa UMA mensagem → draft (parse-batch + /reparse) ──
@@ -1040,6 +973,22 @@ export async function setImportMessageStatus(
     .execute();
 }
 
+/**
+ * Motivo de descarte pelas opções de importação (mesa paga, contato sem link). Null = passa.
+ * Fonte única: o JSON (processDiscordMessageToDraft) e a prévia do texto usam esta função.
+ * Achado do mantenedor (2026-07-16): contact_discord_explicit (menção <@id> numa linha "contato")
+ * NÃO é contato usável — o ID cru do Discord não é clicável fora do servidor, só serve de
+ * referência interna (host_discord_id). "Contato explícito" exige link (contact_url).
+ */
+export function motivoDescarteDasOpcoes(
+  parsed: Pick<ImportTableDraft, 'table'>,
+  opts: { acceptPaidTables: boolean; requireExplicitContact: boolean },
+): 'mesa paga' | 'sem contato com link' | null {
+  if (!opts.acceptPaidTables && parsed.table.price_type === 'paga') return 'mesa paga';
+  if (opts.requireExplicitContact && !parsed.table.contact_url) return 'sem contato com link';
+  return null;
+}
+
 async function discardParsedMessage(
   message: Selectable<DiscordImportMessagesTable>,
   existing: { id: string; status: string } | undefined,
@@ -1116,17 +1065,7 @@ export async function processDiscordMessageToDraft(
   // (já tem price_type), antes do enrich/upsert — mesa paga não vira draft nem
   // some silenciosamente: mensagem fica 'ignored' e o caso é registrado como
   // 'discard' para a camada de aprendizado.
-  if (!acceptPaidTables && parsed.table.price_type === 'paga') {
-    return discardParsedMessage(message, existing, parsed);
-  }
-
-  // Achado do mantenedor (2026-07-16): contact_discord_explicit (menção <@id>
-  // numa linha "contato") NÃO é contato usável de verdade — o ID cru do
-  // Discord não é clicável nem pesquisável fora do servidor, só serve de
-  // referência interna (host_discord_id). "Contato explícito" pro filtro de
-  // qualidade exige link (contact_url) — sem isso o interessado não tem como
-  // agir a partir do anúncio.
-  if (requireExplicitContact && !parsed.table.contact_url) {
+  if (motivoDescarteDasOpcoes(parsed, { acceptPaidTables, requireExplicitContact })) {
     return discardParsedMessage(message, existing, parsed);
   }
 
@@ -1509,4 +1448,29 @@ export function sendDiscordFetchError(res: Response, error: unknown): Response {
   }
   console.error('[POST /admin/discord/fetch]', error);
   return res.status(500).json({ error: 'Erro ao buscar mensagens.' });
+}
+
+// DEB-058-XX: filtro funcional de mesa paga na UI de import. Default `true`
+// (aceita pagas) se o campo não vier — só existe controle explícito quando o
+// cliente manda `acceptPaidTables`. String/boolean por vir de JSON body ou
+// FormData (multipart não tem tipo boolean nativo).
+export function readAcceptPaidTables(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return true;
+  const value = (raw as Record<string, unknown>).acceptPaidTables;
+  if (value === undefined || value === null) return true;
+  if (value === false) return false;
+  if (value === true) return true;
+  return !(typeof value === 'string' && ['false', '0', 'no', 'off'].includes(value.trim().toLowerCase()));
+}
+
+// Achado do mantenedor 2026-07-08: filtro "só com contato explícito" movido
+// da tela de revisão (ocultação visual pós-import) pra opção real de import —
+// mesma forma do readAcceptPaidTables acima. Default `false` (não filtra,
+// comportamento anterior preservado) se o campo não vier.
+export function readRequireExplicitContact(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const value = (raw as Record<string, unknown>).requireExplicitContact;
+  if (value === true) return true;
+  if (typeof value === 'string') return ['true', '1', 'yes', 'on'].includes(value.trim().toLowerCase());
+  return false;
 }

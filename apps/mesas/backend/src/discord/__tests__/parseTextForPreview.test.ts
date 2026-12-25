@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+// Catálogos, aliases e roles (sem banco) vêm do helper, antes dos imports reais.
+// Preview não observa roles: o espião confere que registrarObservacoes não é chamado.
+import '../../testHelpers/parserDiscordMocks.js';
 
 vi.mock('../parseLearning', () => ({
   recordParseCase: vi.fn().mockResolvedValue('parse-case-fake-id'),
@@ -6,6 +9,9 @@ vi.mock('../parseLearning', () => ({
 
 import { parseTextForPreview } from '../parseTextForPreview.js';
 import { recordParseCase } from '../parseLearning.js';
+import { loadVttPlatformsForParser } from '../shared.js';
+import { loadActiveLabelAliases } from '../learningRules.js';
+import { registrarObservacoes } from '../roleMappings.js';
 
 describe('parseTextForPreview (requisito 8, spec 079)', () => {
   it('reaproveita a engine do parser e devolve campos sugeridos + parseCaseId', async () => {
@@ -133,22 +139,27 @@ describe('parseTextForPreview (requisito 8, spec 079)', () => {
     expect(result.table?.raw_system_hint).toBe('Xyz Nada a Ver');
   });
 
-  it('T6.1: catálogo VTT passado ao preview casa "Plataformas: Roll20" (era sempre null)', async () => {
-    const result = await parseTextForPreview(
-      'Título: Mesa\nPlataformas: Roll20\nVagas: 4',
-      [],
-      { vtt: [{ id: 'vtt-roll20', name: 'Roll20', aliases: [] }] },
-    );
+  it('T6.1: catálogo VTT carregado pela função de preparo casa "Plataformas: Roll20" (era sempre null)', async () => {
+    vi.mocked(loadVttPlatformsForParser).mockResolvedValueOnce([{ id: 'vtt-roll20', name: 'Roll20', aliases: [] }]);
+    const result = await parseTextForPreview('Título: Mesa\nPlataformas: Roll20\nVagas: 4');
     expect(result.table?.vtt_platform_id).toBe('vtt-roll20');
   });
 
-  it('T6.1: aliases aprendidos são passados ao parser (rótulo fora da allowlist fixa)', async () => {
-    const result = await parseTextForPreview(
-      'Título: Mesa\nJogo do dia: D&D\nVagas: 4',
-      [],
-      undefined,
-      { system_name: ['jogo do dia'] },
-    );
+  it('T6.1: aliases aprendidos são carregados e aplicados (rótulo fora da allowlist fixa)', async () => {
+    vi.mocked(loadActiveLabelAliases).mockResolvedValueOnce({ system_name: ['jogo do dia'] });
+    const result = await parseTextForPreview('Título: Mesa\nJogo do dia: D&D\nVagas: 4');
     expect(result.table?.raw_system_hint).toBe('D&D');
+  });
+
+  it('spec 108 R1: preview não observa roles (observar:false) mesmo com id de role no texto', async () => {
+    vi.mocked(registrarObservacoes).mockClear();
+    await parseTextForPreview('Título: Mesa\nSistema: <@&123>\nVagas: 4');
+    expect(registrarObservacoes).not.toHaveBeenCalled();
+  });
+
+  it('anúncio sem preço: price_type fica de fora de _extracted_fields, mas vem com o default no table', async () => {
+    const result = await parseTextForPreview('Título: Mesa do Corvo\nVagas: 4');
+    expect(result.table?.price_type).toBe('gratuita');
+    expect(result.table?._extracted_fields).not.toContain('price_type');
   });
 });

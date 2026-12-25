@@ -8,6 +8,7 @@ import { requireAdmin } from '../../middleware/auth.js';
 import type { DiscordImportMessage } from '../../db/types.js';
 import { ensureSystemSuggestionForDraft, normalizeSourceChannelType, sendDiscordFetchError, parseDiscordMessage, reconcileTerminalDraft, setImportMessageStatus } from './utils.js';
 import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
+import { isTextoColadoSource } from '../../discord/textoColado.js';
 import { parseActionFromNormalizedStatus, recordDraftParseCase } from '../../discord/parseLearning.js';
 
 const router = Router();
@@ -175,7 +176,8 @@ router.post('/fetch', requireAdmin, async (req: Request, res: Response) => {
       .where('id', '=', source_id)
       .where('enabled', '=', true)
       .executeTakeFirst();
-    if (!source) return res.status(404).json({ error: 'Fonte não encontrada ou desabilitada.' });
+    // Origem do texto colado não tem canal no Discord: nunca vai à API.
+    if (!source || isTextoColadoSource(source)) return res.status(404).json({ error: 'Fonte não encontrada ou desabilitada.' });
 
     const sourceChannelType = normalizeSourceChannelType(source.channel_type);
     const result = sourceChannelType === 'forum'
@@ -216,6 +218,8 @@ router.post('/sources/:sourceId/reingest-force', requireAdmin, async (req: Reque
       .where('id', '=', req.params.sourceId)
       .executeTakeFirst();
     if (!source) return res.status(404).json({ error: 'Fonte não encontrada.' });
+    // Guarda antes do delete: senão apagaria as colagens e depois falharia na API.
+    if (isTextoColadoSource(source)) return res.status(409).json({ error: 'Origem do texto colado não aceita reingestão do Discord.' });
     const { since, until } = parsed.data;
 
     let deleteQuery = db

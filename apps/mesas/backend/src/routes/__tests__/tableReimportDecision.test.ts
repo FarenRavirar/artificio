@@ -186,7 +186,7 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
       .send({ status: 'update_existing' });
 
     expect(res.status).toBe(200);
-    expect(syncImportDraftToTable).toHaveBeenCalledWith('draft-1', 'Admin Teste', {
+    expect(syncImportDraftToTable).toHaveBeenCalledWith('draft-1', {
       acceptArchivedUpdate: true,
       reimportDecision: { mode: 'update', parseCaseId: 'case-1', tableId: 'table-archived' },
     });
@@ -277,7 +277,7 @@ describe('PATCH /api/v1/admin/table-duplicate-candidates/:id (reimportação de 
       .send({ status: 'rejected_duplicate' });
 
     expect(res.status).toBe(200);
-    expect(syncImportDraftToTable).toHaveBeenCalledWith('draft-1', 'Admin Teste', { reimportDecision: { mode: 'separate', parseCaseId: 'case-1' } });
+    expect(syncImportDraftToTable).toHaveBeenCalledWith('draft-1', { reimportDecision: { mode: 'separate', parseCaseId: 'case-1' } });
     expect(syncDiscordDraftToTable).not.toHaveBeenCalled();
   });
 

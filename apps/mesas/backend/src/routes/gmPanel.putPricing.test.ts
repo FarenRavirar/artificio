@@ -1,7 +1,9 @@
 import type { Mock } from 'vitest';
 import request from 'supertest';
-import express, { type Request, type Response, type NextFunction } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import type { UserRole } from '../db/types.js';
+// Helper primeiro: registra os vi.mock de db/services antes de qualquer import real.
+import { makeApp, mockChain } from '../testHelpers/gmPanelRouteMocks.js';
 
 // Achado Codex (PR #283): PUT parcial validava só o payload — `price_type`
 // ausente parseava como 'gratuita' (default do schema) e passava, gravando
@@ -9,35 +11,6 @@ import type { UserRole } from '../db/types.js';
 // o handler valida o ESTADO RESULTANTE (linha salva + payload) com
 // pricingConsistencySchema antes de gravar. Estes testes cobrem esse gate
 // com payloads parciais — não repetem a suíte completa de update.
-
-vi.mock('../db', () => ({
-  db: {
-    selectFrom: vi.fn(),
-    updateTable: vi.fn(),
-    transaction: vi.fn(),
-  },
-}));
-vi.mock('../repositories/tableRepository', () => ({
-  TableRepository: {
-    createTableWithRelations: vi.fn(),
-    findById: vi.fn(),
-    findByIdAndGm: vi.fn(),
-    findContactsByTableId: vi.fn().mockResolvedValue([]),
-    findSchedulesByTableId: vi.fn().mockResolvedValue([]),
-    updateTableWithRelations: vi.fn(),
-  },
-}));
-vi.mock('../services/tableService', () => ({
-  TableService: {
-    isDdalEligibleSystem: vi.fn().mockResolvedValue(true),
-    validateVttPlatform: vi.fn().mockResolvedValue(null),
-    validateCommunicationPlatform: vi.fn().mockResolvedValue({ id: null, legacy: null }),
-  },
-}));
-vi.mock('../services/benchmarkService', () => ({ BenchmarkService: {} }));
-vi.mock('../services/activityLogger', () => ({ logActivity: vi.fn() }));
-vi.mock('../services/adminNotifications', () => ({ notifyAdmins: vi.fn() }));
-vi.mock('../services/actorNameResolver', () => ({ resolveActorName: vi.fn().mockResolvedValue('Admin Teste') }));
 
 let mockRole: UserRole = 'admin';
 let mockUserId = 'admin-1';
@@ -48,25 +21,8 @@ vi.mock('../middleware/auth', () => ({
   },
 }));
 
-import gmPanelRoutes from './gmPanel.js';
 import { db } from '../db/index.js';
 import { TableRepository } from '../repositories/tableRepository.js';
-
-function mockChain(overrides: Record<string, Mock> = {}) {
-  const methods = ['select', 'selectAll', 'where', 'returning', 'set', 'execute', 'executeTakeFirst', 'executeTakeFirstOrThrow'];
-  const chain: Record<string, Mock> = {};
-  for (const m of methods) {
-    chain[m] = vi.fn().mockReturnThis();
-  }
-  return Object.assign(chain, overrides);
-}
-
-function makeApp() {
-  const app = express();
-  app.use(express.json());
-  app.use('/api/v1/gm', gmPanelRoutes);
-  return app;
-}
 
 // Linha salva mínima que o PUT busca (admin) — só os campos que o handler lê
 // antes da validação efetiva importam aqui.

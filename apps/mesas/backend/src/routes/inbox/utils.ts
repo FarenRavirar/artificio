@@ -6,8 +6,14 @@ export function toNumberOrNull(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+// Teto de entrada: o segmentador e o normalizador varrem o texto inteiro (CodeQL js/loop-bound-injection).
+export const IMPORT_TEXT_MAX_CHARS = 50000;
+
 export const importTextSchema = z.object({
-  text: z.string().min(10, 'Texto muito curto para segmentação (mínimo 10 caracteres).'),
+  text: z
+    .string()
+    .min(10, 'Texto muito curto para segmentação (mínimo 10 caracteres).')
+    .max(IMPORT_TEXT_MAX_CHARS, `Texto muito longo (máximo ${IMPORT_TEXT_MAX_CHARS} caracteres).`),
   title_hint: z.string().optional(),
 });
 

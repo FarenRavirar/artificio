@@ -133,7 +133,7 @@ describe('POST /api/v1/gm/parse-preview', () => {
     expect(mockParseTextForPreview).toHaveBeenCalled();
   });
 
-  it('F1 (spec 096, T6.1): liga os catálogos — a rota passa VTT/comunicação/cenário + aliases aprendidos ao parser', async () => {
+  it('F1 (spec 096, T6.1): a rota delega o texto à função de preparo (catálogos fora da rota)', async () => {
     // Falha 1 do §Gap 4: a rota chamava o parser SEM os catálogos, então
     // "Plataformas: Roll20" virava vtt_platform_id: null com o hint descartado.
     (db.selectFrom as Mock).mockReturnValue(mockSelectChain({ executeTakeFirst: vi.fn().mockResolvedValue({ id: 'gm-profile-1' }) }));
@@ -149,16 +149,9 @@ describe('POST /api/v1/gm/parse-preview', () => {
       .send({ text: 'Título: Mesa de Teste\nPlataformas: Roll20\nVagas: 4' });
 
     expect(res.status).toBe(200);
-    // O parser foi chamado com os 4 insumos: sistemas + catálogos + aliases.
-    const [text, systems, platforms, labelAliases] = mockParseTextForPreview.mock.calls[0] as unknown[];
-    expect(text).toBe('Título: Mesa de Teste\nPlataformas: Roll20\nVagas: 4');
-    expect(Array.isArray(systems)).toBe(true);
-    expect(platforms).toEqual({
-      vtt: [{ id: 'vtt-roll20', name: 'Roll20', aliases: [] }],
-      communication: [{ id: 'comm-discord', name: 'Discord', aliases: [] }],
-      scenarios: [],
-    });
-    expect(labelAliases).toEqual({});
+    // A rota só repassa o texto: catálogos e aliases são carregados pela função de preparo
+    // (spec 108 R1). Os catálogos ligados no parser são testados em parseTextForPreview.test.ts.
+    expect(mockParseTextForPreview.mock.calls[0]).toEqual(['Título: Mesa de Teste\nPlataformas: Roll20\nVagas: 4']);
   });
 
   it('retorna parse_case_id + table quando o parser reconhece o anúncio', async () => {

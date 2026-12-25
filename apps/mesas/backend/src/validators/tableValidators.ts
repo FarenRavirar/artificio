@@ -463,13 +463,8 @@ export const updateTableSchema = baseTableSchema
   // gmPanel.ts) — mesmo desenho já usado pelas regras de cobrança. O
   // `createTableSchema` mantém o refine próprio porque lá o payload é completo
   // e os defaults SÃO os valores reais da mesa nova.
-  .refine((data) => {
-    if (data.publisher_role === 'announcer' && !data.actual_gm_name) return false;
-    return true;
-  }, { 
-    message: 'Nome do mestre real obrigatório quando for anunciante', 
-    path: ['actual_gm_name'] 
-  })
+  // Spec 108 §7.5: o nome obrigatório de anunciante sem `gm_omitted` é checado no handler PUT
+  // (gmPanel.ts), sobre o ESTADO RESULTANTE: a marca já salva não aparece aqui.
   .refine((data) => {
     if (data.is_ddal === true && (!data.ddal_code || !data.ddal_name || !data.ddal_tier)) {
       return false;

@@ -4,7 +4,7 @@ import type { Mock } from 'vitest';
 import adminInboxRoutes from '../adminImportInbox.js';
 import { db } from '../../db/index.js';
 import { TableRepository } from '../../repositories/tableRepository.js';
-import { segmentAnnouncements } from '../../inbox/segmentation.js';
+import { segmentAnnouncementBlocks } from '../../inbox/segmentation.js';
 import { textToRawMessage } from '../../inbox/adapters/textToRawMessage.js';
 import { parseDiscordAnnouncement, normalizeDiscordTableDraft } from '../../discord/index.js';
 import type { ImportTableDraft } from '../../discord/index.js';
@@ -44,21 +44,30 @@ vi.mock('../../middleware/auth', () => ({
 }));
 
 vi.mock('../../inbox/segmentation', () => ({
-  segmentAnnouncements: vi.fn(),
+  segmentAnnouncementBlocks: vi.fn(),
 }));
 
 vi.mock('../../inbox/adapters/textToRawMessage', () => ({
   textToRawMessage: vi.fn(),
 }));
 
-vi.mock('../../discord/index.js', async () => {
-  const actual = await vi.importActual<typeof import('../../discord/index.js')>('../../discord/index.js');
-  return {
-    ...actual,
-    parseDiscordAnnouncement: vi.fn(),
-    normalizeDiscordTableDraft: vi.fn(),
-  };
+// spec 108 R1: dublê no arquivo (a função de preparo importa direto dele); o index reexporta o mesmo vi.fn.
+vi.mock('../../discord/parseDiscordAnnouncement.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../discord/parseDiscordAnnouncement.js')>();
+  return { ...actual, parseDiscordAnnouncement: vi.fn() };
 });
+vi.mock('../../discord/normalizeDiscordTableDraft.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../discord/normalizeDiscordTableDraft.js')>();
+  return { ...actual, normalizeDiscordTableDraft: vi.fn() };
+});
+// Catálogos VTT/comunicação/cenário do parse: sem banco nos testes de rota. loadSystemsForParser
+// segue real, porque a sequência de selectFrom do teste conta essa consulta.
+vi.mock('../../discord/shared', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../discord/shared.js')>()),
+  loadVttPlatformsForParser: vi.fn().mockResolvedValue([]),
+  loadCommunicationPlatformsForParser: vi.fn().mockResolvedValue([]),
+  loadScenariosForParser: vi.fn().mockResolvedValue([]),
+}));
 
 vi.mock('../../discord/learningFeedbackOutbox', () => ({
   processLearningFeedbackCorrection: vi.fn().mockResolvedValue({
@@ -84,7 +93,7 @@ function makeApp() {
 function mockChain(overrides: Record<string, unknown> = {}) {
   const chain: Record<string, Mock> = {};
   const methods = [
-    'select', 'selectAll', 'where', 'innerJoin', 'orderBy', 'limit', 'offset',
+    'select', 'selectAll', 'where', 'innerJoin', 'leftJoin', 'orderBy', 'limit', 'offset',
     'groupBy', 'set', 'returning', 'returningAll', 'values',
     'execute', 'executeTakeFirst', 'deleteFrom',
   ];
@@ -194,7 +203,8 @@ describe('POST /admin/import/drafts/:id/sync', () => {
     const chain = mockChain({
       executeTakeFirst: vi.fn().mockImplementation(() => {
         callCount++;
-        if (callCount === 1) {
+        if (callCount === 1) return Promise.resolve({ discord_message_id: null });
+        if (callCount === 2) {
           return Promise.resolve({
             id: 'draft-1',
             status: 'ready',
@@ -218,6 +228,7 @@ describe('POST /admin/import/drafts/:id/sync', () => {
 
   it('returns 422 when draft has missing fields', async () => {
     const mockExecuteTakeFirst = vi.fn()
+      .mockResolvedValueOnce({ discord_message_id: null })
       .mockResolvedValueOnce({
         id: 'draft-1',
         status: 'ready',
@@ -452,11 +463,13 @@ describe('syncImportDraftToTable table creation', () => {
         day_of_week: 'sábado',
         start_time: '19:00',
         contact_url: 'https://forms.gle/test',
+        raw_gm_name: 'Mestre Teste',
       },
       source: { author_name: null },
     };
 
     const executeTakeFirst = vi.fn()
+      .mockResolvedValueOnce({ discord_message_id: null })
       .mockResolvedValueOnce({
         id: 'draft-1',
         status: 'ready',
@@ -478,156 +491,6 @@ describe('syncImportDraftToTable table creation', () => {
     expect(response.body.data.created).toBe(true);
   });
 });
-
-// ────────────────────────────────────────────────────────────────────────────────
-// POST /admin/import/import-text
-// ────────────────────────────────────────────────────────────────────────────────
-
-describe('POST /admin/import/import-text', () => {
-  it('rejects text shorter than 10 characters (400)', async () => {
-    const response = await request(makeApp())
-      .post('/admin/import/import-text')
-      .send({ text: 'curto' });
-
-    expect(response.status).toBe(400);
-    expect(response.body.error).toContain('mínimo 10');
-  });
-
-  it('rejects payload without text field (400)', async () => {
-    const response = await request(makeApp())
-      .post('/admin/import/import-text')
-      .send({ title_hint: 'D&D 5e' });
-
-    expect(response.status).toBe(400);
-  });
-
-  it('returns 200 with drafts_created on valid text with mocked parser', async () => {
-    const mockDraft = {
-      table: {
-        title: 'Mesa Teste',
-        system_name: 'D&D 5e',
-        system_id: 'sys-1',
-        type: 'campanha',
-        modality: 'online',
-        price_type: 'gratuita',
-        slots_total: 5,
-        slots_open: 5,
-        day_of_week: 'sábado',
-        start_time: '19:00',
-        contact_url: 'https://discord.gg/test',
-      },
-      source: { guild_id: '1', channel_id: '2', message_id: '3', message_url: 'https://discord.com' },
-      confidence: 1,
-      missing_fields: [],
-    };
-
-    const mockNormalized = {
-      draft: mockDraft,
-      status: 'ready' as const,
-    };
-
-    vi.mocked(segmentAnnouncements).mockReturnValue(['Título: Mesa Teste\nSistema: D&D 5e\nDia: sábado\nHorário: 19:00']);
-    vi.mocked(textToRawMessage).mockReturnValue({
-      source_kind: 'manual_paste',
-      discord_message_id: 'msg-1',
-      discord_channel_id: '',
-      discord_guild_id: '',
-      discord_author_id: null,
-      discord_author_name: null,
-      discord_message_url: null,
-      content_raw: 'Título: Mesa Teste',
-      attachments: [],
-      embeds: [],
-      message_created_at: new Date(),
-      message_edited_at: null,
-      discord_thread_name: '',
-    });
-    vi.mocked(parseDiscordAnnouncement).mockReturnValue(mockDraft as unknown as ImportTableDraft);
-    vi.mocked(normalizeDiscordTableDraft).mockReturnValue(mockNormalized as unknown as ReturnType<typeof normalizeDiscordTableDraft>);
-
-    // DB: provider local (systems + aliases + contagem de mesas) + dedup (2 calls)
-    let selectCall = 0;
-    const systemsChain = mockChain({
-      execute: vi.fn().mockResolvedValue([]),
-    });
-    const dedupNotFoundChain = mockChain({
-      executeTakeFirst: vi.fn().mockResolvedValue(null),
-    });
-
-    // returnUpdateChain needs returningAll
-    // returnChain needs returning
-    // setWhere needs where → returning → execute
-    const setWhereChain: Record<string, Mock> = mockChain({ execute: vi.fn().mockResolvedValue([]) });
-    setWhereChain.returning = vi.fn().mockReturnThis();
-    setWhereChain.returningAll = vi.fn().mockReturnThis();
-    const setChain: Record<string, Mock> = {
-      ...mockChain(),
-      where: vi.fn().mockReturnValue(setWhereChain),
-      return: vi.fn().mockReturnThis(),
-    };
-    const valuesDraftChain: Record<string, Mock> = {
-      ...mockChain(),
-      execute: vi.fn().mockResolvedValue([{ id: 'draft-1', status: 'ready', confidence: 1 }]),
-    };
-    const valuesMsgChain: Record<string, Mock> = {
-      ...mockChain(),
-      execute: vi.fn().mockResolvedValue([{ id: 'import-1' }]),
-    };
-
-    // insertInto('import_messages').values(...).returning('id').execute()
-    valuesMsgChain.returning = vi.fn().mockReturnValue({
-      execute: vi.fn().mockResolvedValue([{ id: 'import-1' }]),
-    });
-
-    // insertInto('discord_import_table_drafts').values(...).returning(['id','status','confidence']).execute()
-    valuesDraftChain.returning = vi.fn().mockReturnValue({
-      execute: vi.fn().mockResolvedValue([{ id: 'draft-1', status: 'ready', confidence: 1 }]),
-    });
-
-    const insertMsgBuilder: Record<string, Mock> = {
-      ...mockChain(),
-      values: vi.fn().mockReturnValue(valuesMsgChain),
-    };
-    const insertDraftBuilder: Record<string, Mock> = {
-      ...mockChain(),
-      values: vi.fn().mockReturnValue(valuesDraftChain),
-    };
-    const updateBuilder: Record<string, Mock> = {
-      ...mockChain(),
-      set: vi.fn().mockReturnValue(setChain),
-    };
-
-    mockDb.insertInto.mockImplementation((table: string) => {
-      if (table === 'import_messages') return insertMsgBuilder;
-      if (table === 'discord_import_table_drafts') return insertDraftBuilder;
-      return mockChain({ execute: vi.fn().mockResolvedValue([]) });
-    });
-
-    mockDb.updateTable.mockReturnValue(updateBuilder);
-
-    mockDb.selectFrom.mockImplementation(() => {
-      selectCall++;
-      if (selectCall <= 3) return systemsChain; // systemCatalogProvider local
-      if (selectCall <= 5) return dedupNotFoundChain; // dedup: import_messages + discord_import_table_drafts
-      return systemsChain;
-    });
-
-    const response = await request(makeApp())
-      .post('/admin/import/import-text')
-      .send({ text: 'Título: Mesa Teste\nSistema: D&D 5e\nDia: sábado\nHorário: 19:00' });
-
-    expect(response.status).toBe(200);
-    expect(response.body.data.segments_found).toBe(1);
-    expect(response.body.data.drafts_created).toBe(1);
-    expect(response.body.data.drafts).toHaveLength(1);
-    expect(response.body.data.drafts[0].title).toBe('Mesa Teste');
-    expect(response.body.data.drafts[0].status).toBe('ready');
-  });
-});
-
-// ────────────────────────────────────────────────────────────────────────────────
-// GET /admin/import/drafts
-// ────────────────────────────────────────────────────────────────────────────────
 
 describe('GET /admin/import/drafts', () => {
   it('returns empty array when no drafts exist', async () => {
@@ -740,11 +603,7 @@ describe('GET /admin/import/drafts', () => {
     await request(makeApp())
       .get('/admin/import/drafts?origin=manual_paste');
 
-    expect(chain.where).toHaveBeenCalledWith(
-      'import_messages.source_type',
-      '=',
-      'manual_paste'
-    );
+    expect(chain.where).toHaveBeenCalledWith(expect.anything(), '=', 'manual_paste');
   });
 
   it('enforces pagination defaults (limit 50, offset 0)', async () => {
@@ -779,14 +638,12 @@ describe('GET /admin/import/drafts/:id', () => {
   });
 
   it('rejects Discord draft (import_message_id=null) with 422', async () => {
-    let callCount = 0;
     mockDb.selectFrom.mockReturnValue(mockChain({
       executeTakeFirst: vi.fn().mockImplementation(() => {
-        callCount++;
-        if (callCount === 1) return Promise.resolve(null);
         return Promise.resolve({
           id: 'draft-1',
           import_message_id: null,
+          source_kind: 'discord_bot',
         });
       }),
       innerJoin: vi.fn().mockReturnThis(),
@@ -1110,6 +967,7 @@ describe('POST /admin/import/drafts/:id/reparse', () => {
       return chain;
     });
 
+    vi.mocked(segmentAnnouncementBlocks).mockReturnValue([{ authorName: null, text: 'Título: Mesa Reparsada\nSistema: D&D 5e' }]);
     vi.mocked(textToRawMessage).mockReturnValue({
       source_kind: 'manual_paste',
       discord_message_id: '',

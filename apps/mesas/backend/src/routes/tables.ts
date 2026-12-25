@@ -239,8 +239,9 @@ router.get('/', async (req: Request, res: Response) => {
         // CORREÇÃO DT-01: Retornar synopsis_narrative para cards
         't.synopsis_narrative',
         't.system_id',
-        'gm.slug as gm_slug',
-        sql<string | null>`COALESCE(gm.avatar_url, p.avatar_url)`.as('gm_avatar_url'),
+        // Spec 108 §7.5: mesa de anunciante não expõe o perfil de quem publicou (slug e avatar).
+        sql<string | null>`CASE WHEN t.publisher_role = 'announcer' THEN NULL ELSE gm.slug END`.as('gm_slug'),
+        sql<string | null>`CASE WHEN t.publisher_role = 'announcer' THEN NULL ELSE COALESCE(gm.avatar_url, p.avatar_url) END`.as('gm_avatar_url'),
         'gm.badges as gm_badges',
         tableGmDisplayNameSql().as('gm_display_name'),
         // T3.7/T8.6 (spec 081): rating resumido no card do catálogo.
@@ -800,6 +801,8 @@ async function buildClosedTablePayload(table: {
   updated_at: Date | string | null;
   gm_user_id?: string | null;
   master_display_name?: string | null;
+  publisher_role?: string | null;
+  actual_gm_name?: string | null;
 }): Promise<{
   /**
    * T7.8 (spec 090) — `id` entrou no payload do `410` para a conversa da mesa
@@ -878,10 +881,14 @@ async function buildClosedTablePayload(table: {
       .select(['gm.nickname', 'p.display_name', 'u.username'])
       .where('u.id', '=', table.archived_by)
       .executeTakeFirst();
+    // Spec 108 §7.5: em mesa de anunciante o mestre é `actual_gm_name`; o nome de quem publicou não entra aqui.
     const closedByGm = table.archived_by === table.gm_user_id;
-    closedByName = (closedByGm
-      ? table.master_display_name?.trim() || actor?.nickname
-      : null) || actor?.display_name || actor?.username || null;
+    // Encerramento administrativo em mesa de anunciante mostra quem arquivou (archived_by), não o mestre anunciado.
+    closedByName = (table.publisher_role === 'announcer' && closedByGm)
+      ? table.actual_gm_name?.trim() || null
+      : (closedByGm
+        ? table.master_display_name?.trim() || actor?.nickname
+        : null) || actor?.display_name || actor?.username || null;
   }
 
   return {
@@ -999,8 +1006,9 @@ router.get('/:slug', async (req: Request, res: Response) => {
           ELSE NULL
           END
         `.as('vtt_platform'),
-        'gm.slug as gm_slug',
-        sql<string | null>`COALESCE(gm.avatar_url, p.avatar_url)`.as('gm_avatar_url'),
+        // Spec 108 §7.5: mesa de anunciante não expõe o perfil de quem publicou (slug e avatar).
+        sql<string | null>`CASE WHEN t.publisher_role = 'announcer' THEN NULL ELSE gm.slug END`.as('gm_slug'),
+        sql<string | null>`CASE WHEN t.publisher_role = 'announcer' THEN NULL ELSE COALESCE(gm.avatar_url, p.avatar_url) END`.as('gm_avatar_url'),
         'gm.badges as gm_badges',
         'u.id as gm_user_id', // CORREÇÃO DT-025: Adicionar user_id para verificação de ownership
         tableGmDisplayNameSql().as('gm_display_name'),

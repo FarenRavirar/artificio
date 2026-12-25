@@ -34,6 +34,7 @@ const mockDraft: DiscordDraft = {
     source: { author_name: 'Mariana' },
     table: {
       title: 'Mesa Teste',
+      raw_gm_name: 'Mestre Teste',
       description: 'Descricao',
       system_id: 'sys-1',
       system_name: 'D&D',

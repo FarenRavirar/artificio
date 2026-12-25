@@ -169,3 +169,29 @@ describe('CTA de WhatsApp — código de país e número inválido', () => {
     expect(cta.action).toBe('scroll-contact');
   });
 });
+
+// Spec 108 §7.5: mesa de anunciante (`publisher_role='announcer'`) mostra o mestre do
+// anúncio (`actual_gm_name`). Quem publicou (`gm_display_name`, `master_display_name`) nunca vira mestre.
+describe('mapTableToView — mestre em mesa de anunciante (spec 108 §7.5)', () => {
+  it('usa actual_gm_name como masterName e mostra a linha do mestre', () => {
+    const vm = mapTableToView(
+      makeTableDetail({ publisher_role: 'announcer', actual_gm_name: 'Mestre Real', gm_display_name: 'Quem Publicou' }),
+    );
+    expect(vm.masterName).toBe('Mestre Real');
+    expect(vm.visibility.showMaster).toBe(true);
+  });
+
+  it('sem actual_gm_name não mostra o nome de quem publicou', () => {
+    const vm = mapTableToView(
+      makeTableDetail({ publisher_role: 'announcer', actual_gm_name: null, gm_display_name: 'Quem Publicou', master_display_name: 'Sobrescrita' }),
+    );
+    expect(vm.masterName).toBeUndefined();
+    expect(vm.visibility.showMaster).toBe(false);
+  });
+
+  it('mesa de mestre (gm) segue usando a sobrescrita e o nome do perfil', () => {
+    const vm = mapTableToView(makeTableDetail({ publisher_role: 'gm', master_display_name: 'Sobrescrita' }));
+    expect(vm.masterName).toBe('Sobrescrita');
+    expect(vm.visibility.showMaster).toBe(true);
+  });
+});

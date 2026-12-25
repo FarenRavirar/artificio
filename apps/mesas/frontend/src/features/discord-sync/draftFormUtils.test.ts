@@ -10,6 +10,23 @@ import {
 import type { DraftForm, DraftFrequency } from './draftFormUtils';
 import type { DiscordDraftPayload, DiscordDraftTablePayload } from './types';
 
+// Formulário base; cada teste sobrescreve só os campos que o caso exige.
+function makeForm(overrides: Partial<DraftForm> = {}): DraftForm {
+  return {
+    title: 'ok', description: 'ok', system_id: 'sys-1', system_name: '',
+    type: 'campanha', modality: 'online', price_type: 'gratuita', price_value: '',
+    slots_total: '4', slots_open: '4', day_of_week: 'to_define',
+    start_time: '', frequency: 'semanal', contact_url: 'https://example.com', contact_discord: '',
+    raw_gm_name: '',
+    gm_omitted: false,
+    cover_url: '', cover_url_source: '', cover_quality: '',
+    age_rating: '', experience_level: '', table_level: '', setting_name: '', setting_styles: '',
+    requires_pc: false, requires_camera: false, requires_microphone: false, session_zero_free: false,
+    scenario_id: '', vtt_platform_id: '', communication_platform_id: '',
+    ...overrides,
+  };
+}
+
 describe('normalizeLegacyAgeRating', () => {
   it('mantém valores já no enum canônico', () => {
     expect(normalizeLegacyAgeRating('+18')).toBe('+18');
@@ -170,6 +187,7 @@ describe('validateForm', () => {
     contact_url: 'https://discord.gg/abc',
     contact_discord: '',
     raw_gm_name: 'Mariana',
+    gm_omitted: false,
     cover_url: '',
     cover_url_source: '',
     cover_quality: '',
@@ -313,6 +331,7 @@ describe('buildMissingFields', () => {
       slots_total: '', slots_open: '', day_of_week: '' as DraftForm['day_of_week'],
       start_time: '19h', frequency: 'semanal', contact_url: '', contact_discord: '',
       raw_gm_name: '',
+      gm_omitted: false,
       cover_url: '', cover_url_source: '', cover_quality: '',
       age_rating: '', experience_level: '', table_level: '', setting_name: '', setting_styles: '',
       requires_pc: false, requires_camera: false, requires_microphone: false, session_zero_free: false,
@@ -331,17 +350,7 @@ describe('buildMissingFields', () => {
 
   it('nao inclui day_of_week/start_time quando sao "a definir" (achado 2026-07-13)', () => {
     const base = makeBase({ table: { raw_system_hint: 'D&D' } as DiscordDraftTablePayload });
-    const form: DraftForm = {
-      title: 'ok', description: 'ok', system_id: 'sys-1', system_name: '',
-      type: 'campanha', modality: 'online', price_type: 'gratuita', price_value: '',
-      slots_total: '4', slots_open: '4', day_of_week: 'to_define',
-      start_time: '', frequency: 'semanal', contact_url: 'https://example.com', contact_discord: '',
-      raw_gm_name: '',
-      cover_url: '', cover_url_source: '', cover_quality: '',
-      age_rating: '', experience_level: '', table_level: '', setting_name: '', setting_styles: '',
-      requires_pc: false, requires_camera: false, requires_microphone: false, session_zero_free: false,
-      scenario_id: '', vtt_platform_id: '', communication_platform_id: '',
-    };
+    const form = makeForm();
     const missing = buildMissingFields(base, form);
     expect(missing).not.toContain('day_of_week');
     expect(missing).not.toContain('start_time');
@@ -360,17 +369,7 @@ describe('buildMissingFields', () => {
       ],
       table: {} as DiscordDraftTablePayload,
     });
-    const form: DraftForm = {
-      title: 'ok', description: 'ok', system_id: 'sys-1', system_name: '',
-      type: 'campanha', modality: 'online', price_type: 'gratuita', price_value: '',
-      slots_total: '4', slots_open: '4', day_of_week: 'sábado',
-      start_time: '20:00', frequency: 'semanal', contact_url: 'https://example.com', contact_discord: '',
-      raw_gm_name: '',
-      cover_url: '', cover_url_source: '', cover_quality: '',
-      age_rating: '', experience_level: '', table_level: '', setting_name: '', setting_styles: '',
-      requires_pc: false, requires_camera: false, requires_microphone: false, session_zero_free: false,
-      scenario_id: '', vtt_platform_id: '', communication_platform_id: '',
-    };
+    const form = makeForm({ day_of_week: 'sábado', start_time: '20:00' });
     const missing = buildMissingFields(base, form);
     expect(missing).not.toContain('contact_url:suspicious');
     expect(missing).not.toContain('contact_url:unconfirmed');
@@ -392,17 +391,10 @@ describe('buildUpdatedPayload', () => {
   }
 
   it('constroi payload atualizado a partir do form', () => {
-    const form: DraftForm = {
-      title: 'Atualizado', description: 'Nova desc', system_id: 'sys-1', system_name: 'D&D',
-      type: 'campanha', modality: 'online', price_type: 'gratuita', price_value: '',
+    const form = makeForm({
+      title: 'Atualizado', description: 'Nova desc', system_name: 'D&D',
       slots_total: '6', slots_open: '3', day_of_week: 'sábado', start_time: '20:00',
-      frequency: 'semanal', contact_url: 'https://example.com', contact_discord: '',
-      raw_gm_name: '',
-      cover_url: '', cover_url_source: '', cover_quality: '',
-      age_rating: '', experience_level: '', table_level: '', setting_name: '', setting_styles: '',
-      requires_pc: false, requires_camera: false, requires_microphone: false, session_zero_free: false,
-      scenario_id: '', vtt_platform_id: '', communication_platform_id: '',
-    };
+    });
     const payload = buildUpdatedPayload(makeBase(), form);
     expect(payload.kind).toBe('table_draft');
     expect((payload.table as Record<string, unknown>).title).toBe('Atualizado');
@@ -411,33 +403,21 @@ describe('buildUpdatedPayload', () => {
   });
 
   it('preco paga persiste price_value como numero', () => {
-    const form: DraftForm = {
-      title: 'Mesa', description: 'Desc', system_id: 'sys-1', system_name: 'D&D',
-      type: 'campanha', modality: 'online', price_type: 'paga', price_value: '15,50',
-      slots_total: '4', slots_open: '2', day_of_week: 'sábado', start_time: '20:00',
-      frequency: 'semanal', contact_url: '', contact_discord: 'user#1234',
-      raw_gm_name: '',
-      cover_url: '', cover_url_source: '', cover_quality: '',
-      age_rating: '', experience_level: '', table_level: '', setting_name: '', setting_styles: '',
-      requires_pc: false, requires_camera: false, requires_microphone: false, session_zero_free: false,
-      scenario_id: '', vtt_platform_id: '', communication_platform_id: '',
-    };
+    const form = makeForm({
+      title: 'Mesa', description: 'Desc', system_name: 'D&D',
+      price_type: 'paga', price_value: '15,50', slots_total: '4', slots_open: '2',
+      day_of_week: 'sábado', start_time: '20:00', contact_url: '', contact_discord: 'user#1234',
+    });
     const payload = buildUpdatedPayload(makeBase(), form);
     expect((payload.table as Record<string, unknown>).price_value).toBe(15.5);
   });
 
   it('preco gratuito zera price_value', () => {
-    const form: DraftForm = {
-      title: 'Mesa', description: 'Desc', system_id: 'sys-1', system_name: 'D&D',
-      type: 'campanha', modality: 'online', price_type: 'gratuita', price_value: '50',
-      slots_total: '4', slots_open: '2', day_of_week: 'sábado', start_time: '20:00',
-      frequency: 'semanal', contact_url: '', contact_discord: 'user#1234',
-      raw_gm_name: '',
-      cover_url: '', cover_url_source: '', cover_quality: '',
-      age_rating: '', experience_level: '', table_level: '', setting_name: '', setting_styles: '',
-      requires_pc: false, requires_camera: false, requires_microphone: false, session_zero_free: false,
-      scenario_id: '', vtt_platform_id: '', communication_platform_id: '',
-    };
+    const form = makeForm({
+      title: 'Mesa', description: 'Desc', system_name: 'D&D',
+      price_value: '50', slots_total: '4', slots_open: '2',
+      day_of_week: 'sábado', start_time: '20:00', contact_url: '', contact_discord: 'user#1234',
+    });
     const payload = buildUpdatedPayload(makeBase(), form);
     expect((payload.table as Record<string, unknown>).price_value).toBeNull();
   });
@@ -532,19 +512,19 @@ describe('COVER_MIME_TYPES', () => {
 });
 
 describe('validateForm: nome do mestre', () => {
-  it('no inbox o nome do admin vence o nome curto do anúncio', () => {
-    const form = { ...buildForm({}), raw_gm_name: 'T' };
-    const label = 'Nome do mestre (mínimo 2 caracteres)';
-    expect(validateForm(form, null, '', 'Admin')).not.toContain(label);
-    expect(validateForm(form, null, '')).toContain(label);
-    expect(validateForm(form, null, '', 'A')).toContain('Nome da sua conta (mínimo 2 caracteres)');
+  const label = 'Nome do mestre (mínimo 2 caracteres)';
+  const semOutrosCampos = { title: '', description: '', system_id: '', slots_total: '', slots_open: '', contact_url: '', contact_discord: '', start_time: '' };
+
+  // Espelha o backend (getGmName = raw_gm_name): autor do Discord e admin logado não contam.
+  it('acusa nome do mestre vazio ou só com espaço', () => {
+    expect(validateForm({ ...buildForm({}), raw_gm_name: '' }, null)).toContain(label);
+    expect(validateForm({ ...buildForm({}), raw_gm_name: '  ' }, null)).toContain(label);
   });
 
-  // "𝑻".length é 2 em JS, mas o CHECK do banco conta 1 caractere (500 no sync).
-  it('acusa nome efetivo de um caractere e aceita quando o campo é preenchido', () => {
-    const base = { raw_gm_name: '' } as DraftForm;
-    const label = 'Nome do mestre (mínimo 2 caracteres)';
-    expect(validateForm({ ...base, title: '', description: '', system_id: '', slots_total: '', slots_open: '', contact_url: '', contact_discord: '', start_time: '' }, null, '𝑻')).toContain(label);
-    expect(validateForm({ ...base, raw_gm_name: 'Tê', title: '', description: '', system_id: '', slots_total: '', slots_open: '', contact_url: '', contact_discord: '', start_time: '' }, null, '𝑻')).not.toContain(label);
+  it('acusa nome de um caractere e aceita nome de dois (code points, não length)', () => {
+    expect(validateForm({ ...buildForm({}), raw_gm_name: 'T', ...semOutrosCampos }, null)).toContain(label);
+    // "𝑻".length é 2 em JS, mas o CHECK do banco conta 1 caractere (500 no sync).
+    expect(validateForm({ ...buildForm({}), raw_gm_name: '𝑻', ...semOutrosCampos }, null)).toContain(label);
+    expect(validateForm({ ...buildForm({}), raw_gm_name: 'Tê', ...semOutrosCampos }, null)).not.toContain(label);
   });
 });
