@@ -55,6 +55,12 @@ router.get('/', requireAdmin, async (req: Request, res: Response) => {
     let query = db
       .selectFrom('discord_import_table_drafts')
       .selectAll()
+      // Origem da mensagem (manual_paste = texto colado). Aditivo: o front usa para o selo de origem.
+      .select((eb) => eb
+        .selectFrom('discord_import_messages')
+        .select('discord_import_messages.source_kind')
+        .whereRef('discord_import_messages.id', '=', 'discord_import_table_drafts.discord_message_id')
+        .as('message_source_kind'))
       .orderBy('created_at', 'desc')
       .limit(Math.min(Number(limit) || 50, 100))
       .offset(Number(offset) || 0);

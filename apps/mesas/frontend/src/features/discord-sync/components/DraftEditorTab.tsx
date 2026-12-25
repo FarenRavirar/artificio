@@ -541,7 +541,7 @@ export function DraftEditorTab({
           </label>
           <span className="mt-1 block text-xs text-white/45">
             Extraído do texto quando o anúncio traz "Mestre:"/"Narrador:"/"GM:"/"DM:" explícito.
-            Obrigatório: sem ele o anúncio não sincroniza. Quem postou no Discord não entra como mestre.
+            Sem ele o anúncio não sincroniza, a menos que marque "Publicar sem mestre". Quem postou no Discord não entra como mestre.
           </span>
         </label>
         <div className="md:col-span-2">

@@ -52,6 +52,8 @@ function readSourceKind(draft: DiscordDraft): string | null {
 
 function draftOrigin(draft: DiscordDraft): DraftOrigin {
   if (draft.import_message_id && !draft.discord_message_id) return 'text';
+  // Texto colado tem discord_message_id (fila discord_import_messages); a origem vem do backend.
+  if (draft.message_source_kind === 'manual_paste') return 'text';
   const sourceKind = readSourceKind(draft);
   if (sourceKind?.includes('chat_exporter')) return 'exporter';
   return 'bot';

@@ -106,6 +106,26 @@ describe('DiscordDraftReviewTable', () => {
     mockListDraftDuplicateCounts.mockResolvedValue([]);
   });
 
+  it('selo de origem: rascunho de texto colado (message_source_kind manual_paste) mostra Texto, não Bot', async () => {
+    mockGetDrafts.mockResolvedValueOnce([
+      { ...mockDrafts[0], id: 'draft-colado', parsed_payload: { table: { title: 'Mesa Colada' } }, message_source_kind: 'manual_paste' },
+    ]);
+    render(<DiscordDraftReviewTable />);
+    expect(await screen.findByText('Mesa Colada')).toBeInTheDocument();
+    expect(screen.getByText('Texto')).toBeInTheDocument();
+    expect(screen.queryByText('Bot')).not.toBeInTheDocument();
+  });
+
+  it('selo de origem: rascunho sem message_source_kind continua Bot', async () => {
+    mockGetDrafts.mockResolvedValueOnce([
+      { ...mockDrafts[0], id: 'draft-bot', parsed_payload: { table: { title: 'Mesa Bot' } }, message_source_kind: null },
+    ]);
+    render(<DiscordDraftReviewTable />);
+    expect(await screen.findByText('Mesa Bot')).toBeInTheDocument();
+    expect(screen.getByText('Bot')).toBeInTheDocument();
+    expect(screen.queryByText('Texto')).not.toBeInTheDocument();
+  });
+
   it('mantem a fila de rascunhos quando a contagem de duplicatas falha (resposta invalida)', async () => {
     // A validação do formato lança dentro de listDraftDuplicateCounts; o .catch do refresh cai no fallback.
     mockListDraftDuplicateCounts.mockRejectedValueOnce(new Error('Contagem de duplicatas de rascunho em formato inesperado.'));
