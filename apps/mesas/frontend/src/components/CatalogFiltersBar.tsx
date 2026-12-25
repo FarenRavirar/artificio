@@ -200,7 +200,7 @@ export function CatalogFiltersBar({
   );
 
   return (
-    <section aria-label="Filtros de mesas" className="border-b border-[var(--line)] bg-[var(--surface-subtle)]">
+    <section aria-label="Filtros de mesas">
       <div className="py-4 sm:py-5">
         <form
           role="search"

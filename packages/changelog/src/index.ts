@@ -6,7 +6,7 @@ export const CHANGELOG_CACHE_TTL = 60_000;
 export const CHANGELOG_UPDATE_MARKERS = {
   site: "2026-09-16-mobile-refeito-e-busca",
   links: "2026-09-16-mobile-refeito-e-busca",
-  mesas: "2026-09-16-mobile-refeito",
+  mesas: "2026-12-25-home-e-anuncios",
   glossario: "2026-09-16-mobile-refeito",
   downloads: "2026-09-16-mobile-refeito",
 } as const;
