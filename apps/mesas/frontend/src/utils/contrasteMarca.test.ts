@@ -260,11 +260,12 @@ describe('nenhum fundo sólido de marca voltou ao laranja cru', () => {
   });
 });
 
-// "Anunciar mesa" saiu do par de marca: é secundário e neutro (spec 108 §3), e o
-// laranja fica só em "Buscar" e no foco. A asserção do par segue valendo para a busca.
-describe('o botão de busca do catálogo usa o par, não o laranja cru', () => {
+// "Anunciar mesa" é a ação de marca da home (spec 108 §3, decisão 2026-12-25): usa o
+// mesmo par sólido de "Buscar". O laranja cru não entra em nenhum dos dois.
+describe('os botões de ação de marca do catálogo usam o par, não o laranja cru', () => {
   it.each([
     ['#catalog-search-submit', '../components/CatalogFiltersBar.tsx', 'catalog-search-submit'],
+    ['#btn-anunciar-mesa-home', '../pages/CatalogoPage.tsx', 'btn-anunciar-mesa-home'],
   ])('%s', (_nome, arquivo, id) => {
     const fonte = readFileSync(resolve(__dirname, arquivo), 'utf8');
     // Recorta só o VALOR do `className` da tag que tem este `id`. A tag inteira

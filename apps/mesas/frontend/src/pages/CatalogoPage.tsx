@@ -483,7 +483,7 @@ export const CatalogoPage = () => {
   return (
     <main className="min-h-screen overflow-x-hidden bg-[var(--surface)] text-[var(--fg)]">
       <div className="mx-auto w-full max-w-[1200px] px-4 sm:px-6">
-        {/* TOPO — H1 e subtítulo; "Anunciar mesa" secundário à direita (spec 108 §3).
+        {/* TOPO — H1 e subtítulo; "Anunciar mesa" é a ação de marca à direita (spec 108 §3, 2026-12-25).
             A busca é UMA, na barra de filtros (spec 094, R1). */}
         <header className="flex flex-wrap items-end justify-between gap-4 pt-8 lg:pt-10">
           <div className="min-w-0">
@@ -498,7 +498,9 @@ export const CatalogoPage = () => {
             id="btn-anunciar-mesa-home"
             type="button"
             onClick={handleAnnounceTable}
-            className="flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] px-5 py-2.5 text-sm font-semibold text-[var(--fg)] transition-colors duration-200 hover:bg-[var(--surface-strong)]"
+            /* Mesmo par sólido de marca do "Buscar" (CatalogFiltersBar): laranja
+               com rótulo navy no escuro e branco no claro, AA 4,5:1. */
+            className="flex h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg bg-[var(--brand-solid)] px-5 text-sm font-semibold text-[var(--brand-solid-fg)] transition-colors duration-200 hover:bg-[var(--brand-solid-hover)] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)]"
           >
             <Megaphone className="h-4 w-4" />
             Anunciar mesa
@@ -613,7 +615,7 @@ export const CatalogoPage = () => {
       </FilterDrawer>
 
       {/* CONTEÚDO */}
-      <section className="py-8 lg:py-10">
+      <section className="pb-8 pt-2 lg:pb-10">
         {/* LINHA DE CONTEXTO */}
         <div className="mb-6 space-y-4">
           {isRefreshing && (

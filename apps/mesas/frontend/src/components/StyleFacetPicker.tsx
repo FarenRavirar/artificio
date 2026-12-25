@@ -80,7 +80,7 @@ export function StyleFacetPicker({ facets, selected, onToggle }: StyleFacetPicke
           className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs transition-all whitespace-nowrap${ring} ${
             selected.includes(style)
               ? 'border-[var(--state-brand-line)] bg-[var(--state-brand-bg)] text-[var(--state-brand-fg)]'
-              : 'border-transparent bg-[var(--surface)] text-[var(--fg-muted)] hover:border-transparent hover:bg-[var(--surface-strong)]'
+              : 'border-[var(--fg-faint)] bg-[var(--surface-subtle)] text-[var(--fg-muted)] hover:border-[var(--fg-muted)] hover:bg-[var(--surface-strong)]'
           }`}
         >
           {/* R20 (spec 093): NÃO usar `class="capitalize"` aqui. As facetas vêm de
@@ -103,7 +103,7 @@ export function StyleFacetPicker({ facets, selected, onToggle }: StyleFacetPicke
             className={`flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap${ring} ${
               hasSelectedInOverflow
                 ? 'border-[var(--state-brand-line)] bg-[var(--state-brand-bg)] text-[var(--state-brand-fg)]'
-                : 'border-transparent bg-[var(--surface)] text-[var(--fg-muted)] hover:border-transparent hover:bg-[var(--surface-strong)]'
+                : 'border-[var(--fg-faint)] bg-[var(--surface-subtle)] text-[var(--fg-muted)] hover:border-[var(--fg-muted)] hover:bg-[var(--surface-strong)]'
             }`}
           >
             +{overflowFacets.length} estilos

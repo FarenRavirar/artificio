@@ -223,7 +223,7 @@ export function CatalogFiltersBar({
                 onSearchSubmit();
               }}
               placeholder="Ex: D&D, Vampiro, Mesa iniciante..."
-              className="h-11 w-full rounded-lg border border-transparent bg-[var(--surface)] pl-9 pr-3 text-sm text-[var(--fg)] outline-none transition-colors placeholder:text-[var(--fg-muted)] focus:border-[var(--artificio-brand)] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)]"
+              className="h-11 w-full rounded-lg border border-[var(--fg-faint)] bg-[var(--surface-subtle)] pl-9 pr-3 text-sm text-[var(--fg)] outline-none transition-colors placeholder:text-[var(--fg-muted)] hover:border-[var(--fg-muted)] focus:border-[var(--artificio-brand)] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)]"
             />
           </div>
 
@@ -245,7 +245,7 @@ export function CatalogFiltersBar({
               id="catalog-modality"
               value={filters.modality}
               onChange={(event) => onModalityChange(pickOptional(event.target.value, PUBLIC_MODALITY_OPTIONS.map((option) => option.value)))}
-              className="app-select h-11 w-full min-w-0"
+              className="h-11 w-full min-w-0 rounded-lg border border-[var(--fg-faint)] bg-[var(--surface-subtle)] px-3 text-sm text-[var(--fg)] outline-none transition-colors hover:border-[var(--fg-muted)] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)]"
             >
               <option value="">Modalidade</option>
               {PUBLIC_MODALITY_OPTIONS.map(({ value, label }) => (
@@ -261,7 +261,7 @@ export function CatalogFiltersBar({
               id="catalog-price"
               value={filters.priceType}
               onChange={(event) => onPriceChange(pickOptional(event.target.value, PRICE_TYPE_OPTIONS.map((option) => option.value)))}
-              className="app-select h-11 w-full min-w-0"
+              className="h-11 w-full min-w-0 rounded-lg border border-[var(--fg-faint)] bg-[var(--surface-subtle)] px-3 text-sm text-[var(--fg)] outline-none transition-colors hover:border-[var(--fg-muted)] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)]"
             >
               <option value="">Preço</option>
               {PRICE_TYPE_OPTIONS.map(({ value, label }) => (
@@ -279,7 +279,7 @@ export function CatalogFiltersBar({
               onClick={handleMoreClick}
               aria-expanded={isMoreOpen || mobileFiltersOpen}
               aria-controls={moreFiltersControls}
-              className="flex h-11 w-full min-w-0 items-center justify-center gap-2 rounded-lg border border-transparent bg-[var(--surface)] px-3 text-sm font-semibold whitespace-nowrap text-[var(--fg)] transition-colors hover:bg-[var(--surface-strong)] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)]"
+              className="flex h-11 w-full min-w-0 items-center justify-center gap-2 rounded-lg border border-[var(--fg-faint)] bg-[var(--surface-subtle)] px-3 text-sm font-semibold whitespace-nowrap text-[var(--fg)] transition-colors hover:border-[var(--fg-muted)] hover:bg-[var(--surface-strong)] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)]"
             >
               <SlidersHorizontal className="h-4 w-4 shrink-0" />
               <span className="truncate md:hidden">Filtros</span>
@@ -326,7 +326,7 @@ export function CatalogFiltersBar({
               className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)] ${
                 active
                   ? 'border-[var(--fg-muted)] bg-[var(--surface-strong)] text-[var(--fg)]'
-                  : 'border-transparent bg-[var(--surface)] text-[var(--fg-muted)] hover:bg-[var(--surface-strong)]'
+                  : 'border-[var(--fg-faint)] bg-[var(--surface-subtle)] text-[var(--fg-muted)] hover:border-[var(--fg-muted)] hover:bg-[var(--surface-strong)]'
               }`}
             >
               {icon}
@@ -384,7 +384,7 @@ export function CatalogFiltersBar({
             <button
               type="button"
               onClick={onClearFilters}
-              className="ml-auto flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-transparent bg-[var(--surface)] px-3 text-sm font-semibold whitespace-nowrap text-[var(--fg)] transition-colors hover:bg-[var(--surface-strong)] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)]"
+              className="ml-auto flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-[var(--fg-faint)] bg-[var(--surface-subtle)] px-3 text-sm font-semibold whitespace-nowrap text-[var(--fg)] transition-colors hover:border-[var(--fg-muted)] hover:bg-[var(--surface-strong)] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)]"
             >
               <RotateCcw className="h-4 w-4" />
               Limpar tudo

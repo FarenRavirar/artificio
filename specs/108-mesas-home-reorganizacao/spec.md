@@ -39,7 +39,7 @@ Duas frentes independentes: **A** home (§1–§6) e **B** import por texto e no
 
 **Container:** um só (máx. 1200px) para título, filtros, barra de resultados e grid.
 
-**Topo:** sem hero e sem eyebrow. H1; subtítulo "D&D, Tormenta, Vampiro e outros sistemas, online ou presencial."; "Anunciar mesa" secundário à direita (id `btn-anunciar-mesa-home`). Em tela estreita (até 320px) o botão desce de linha e o H1 usa `text-wrap: balance`.
+**Topo:** sem hero e sem eyebrow. H1; subtítulo "D&D, Tormenta, Vampiro e outros sistemas, online ou presencial."; "Anunciar mesa" à direita (id `btn-anunciar-mesa-home`), com o par sólido de marca de "Buscar" (`--brand-solid` / `--brand-solid-fg`, hover `--brand-solid-hover`), altura 44px e raio `--radius-lg`. Decisão do mantenedor, 2026-12-25: é a ação principal da home, não secundária. Em tela estreita (até 320px) o botão desce de linha e o H1 usa `text-wrap: balance`.
 
 **Filtros (spec 094 D0.1):** linha única a partir de 1024px; de 768 a 1023px busca e sistema numa linha, o resto na seguinte; abaixo de 768 busca e sistema em largura total, "Filtros" e "Buscar", com **modalidade e preço dentro do `FilterDrawer`** (hoje só tem os avançados). Atalhos em faixa própria, rótulo em texto normal (sem caixa-alta). Contador de filtros e `ActiveFiltersChips` permanecem.
 
@@ -57,7 +57,7 @@ Duas frentes independentes: **A** home (§1–§6) e **B** import por texto e no
 
 Nome acessível do link: "Ver mesa: {título}" ou "Mesa lotada: {título}". Links de sistema, mestre e VTT ficam acima do link do card, com alvo de 44px no celular (hoje mestre 24px, VTT 36px).
 
-**Hover e cor:** hover com borda neutra, sem brilho laranja e sem título laranja (spec 100 D7 e craft floor). Laranja só em "Buscar" e foco. "Última vaga" com token de alerta que não seja o da marca; todo texto de status com AA (4,5:1) nos dois temas, medido.
+**Hover e cor:** hover com borda neutra, sem brilho laranja e sem título laranja (spec 100 D7 e craft floor). Laranja de marca só em "Anunciar mesa", "Buscar" e "Aplicar" do `FilterDrawer` (par sólido `--brand-solid` / `--brand-solid-fg`, hover `--brand-solid-hover`; "Aplicar" acompanha "Buscar", decisão do mantenedor, 2026-12-25) e no foco. Controles da barra (busca, Sistema, Modalidade, Preço, "Mais filtros", atalhos, Ordenar) têm fundo `--surface-subtle` e borda `--fg-faint`, que mede ≥3:1 contra a página nos dois temas (WCAG 1.4.11), porque o fundo do campo não se distingue da página. "Última vaga" com token de alerta que não seja o da marca; todo texto de status com AA (4,5:1) nos dois temas, medido.
 
 **Estados:** manter vazio, erro, carregando e "carregar mais", revisados no novo container; 1 resultado não estica o card.
 

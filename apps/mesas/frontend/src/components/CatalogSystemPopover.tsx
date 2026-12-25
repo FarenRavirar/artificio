@@ -177,7 +177,7 @@ export function CatalogSystemPopover({
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-controls="catalog-system-panel"
-        className="flex h-11 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-left text-sm text-[var(--fg)] transition-colors hover:border-[var(--artificio-brand)] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)]"
+        className="flex h-11 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-[var(--fg-faint)] bg-[var(--surface-subtle)] px-3 text-left text-sm text-[var(--fg)] transition-colors hover:border-[var(--artificio-brand)] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--artificio-focus)]"
       >
         <span className="min-w-0 truncate">{selectedLabel ?? 'Sistema'}</span>
         <ChevronDown
