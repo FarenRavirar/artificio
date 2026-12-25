@@ -40,6 +40,8 @@ function normalizeLooseLine(line: string): string {
   // grudamento, pois não há "label anterior" pra ela ter engolido. Isso é
   // consistente com o próprio bug relatado (labels grudados SEMPRE aparecem
   // em sequência de 2+ na mesma linha corrida).
+  // Guarda de tipo antes do laço (barreira de js/loop-bound-injection); `line` já é string, não muda resultado.
+  if (typeof line !== 'string') return '';
   const colonPositions: number[] = [];
   for (let i = 0; i < line.length; i++) {
     if (line[i] === ':' || line[i] === '：') colonPositions.push(i);
