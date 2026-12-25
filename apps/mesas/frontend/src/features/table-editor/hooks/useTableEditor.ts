@@ -797,8 +797,11 @@ export function useTableEditor({ initialData, onPublished }: TableEditorOptions)
       trackEvent('editor_parser_use', { parse_case_id: next.parseCaseId });
     }
     setState(next);
-    // Estado inteiro trocado (rascunho, prévia do parser): o acompanhamento anterior não vale mais.
-    priceFollowRef.current = createPriceFollow();
+    // Preço trocado por rascunho ou prévia: o acompanhamento anterior não vale mais.
+    // Sem mudança de preço (prévia que não traz preço), o espelho continua valendo.
+    if (next.priceValue !== state.priceValue || next.priceValueMonthly !== state.priceValueMonthly) {
+      priceFollowRef.current = createPriceFollow();
+    }
     setErrors({});
     setRevealedPending(false);
     setPublishError(null);
@@ -808,7 +811,7 @@ export function useTableEditor({ initialData, onPublished }: TableEditorOptions)
     // que re-aplica as marcas logo depois.
     setParserFilledFields(new Set());
     setParserSignals(null);
-  }, []);
+  }, [state.priceValue, state.priceValueMonthly]);
 
   const applyParserPreview = useCallback(
     (

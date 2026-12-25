@@ -1534,6 +1534,27 @@ describe('Fase 6 — herança de VTT e idioma (T6.4, R7)', () => {
 });
 
 describe('Fase 6 — prévia do parser: marcas e sinais (T6.2, R5)', () => {
+  it('prévia do parser sem mudança de preço mantém o pacote espelhado do avulso', async () => {
+    const { result } = renderHook(() =>
+      useTableEditor({ initialData: makeValidState(), onPublished: vi.fn() }),
+    );
+
+    act(() => result.current.editPriceField('priceValue', '12,50'));
+    expect(result.current.state.priceValueMonthly).toBe('12,50');
+
+    // A prévia não traz preço: os valores atuais ficam e o espelho precisa seguir valendo.
+    await act(async () => {
+      result.current.applyParserPreview(
+        { ...result.current.state, parseCaseId: 'case-2' },
+        ['title'],
+        null,
+      );
+    });
+
+    act(() => result.current.editPriceField('priceValue', '15'));
+    expect(result.current.state.priceValueMonthly).toBe('15');
+  });
+
   it('applyParserPreview registra os campos preenchidos e os sinais; replaceState limpa ambos', async () => {
     const { result } = renderHook(() =>
       useTableEditor({ initialData: makeValidState(), onPublished: vi.fn() }),
