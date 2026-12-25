@@ -99,6 +99,22 @@ function mensagemColadaExistente(contentHash: string) {
     .executeTakeFirst();
 }
 
+/** Texto colado importado antes da fila discord_import_messages: linha antiga em import_messages com rascunho. */
+async function jaImportadoNaFilaAntiga(contentHash: string): Promise<boolean> {
+  const antiga = await db
+    .selectFrom('import_messages')
+    .select(['id'])
+    .where('content_hash', '=', contentHash)
+    .executeTakeFirst();
+  if (!antiga) return false;
+  const rascunho = await db
+    .selectFrom('discord_import_table_drafts')
+    .select(['id'])
+    .where('import_message_id', '=', antiga.id)
+    .executeTakeFirst();
+  return Boolean(rascunho);
+}
+
 async function carregarCatalogos() {
   const [systems, vttPlatforms, communicationPlatforms, scenarios] = await Promise.all([
     loadSystemsForParser(),
@@ -142,7 +158,8 @@ router.post('/preview', requireAdmin, async (req: Request, res: Response) => {
     const linhas: LinhaPrevia[] = [];
     for (const bloco of blocos) {
       const existente = await mensagemColadaExistente(bloco.hash);
-      if (existente && (await draftDaMensagem(existente.id))) {
+      const jaImportado = (existente && (await draftDaMensagem(existente.id))) || (await jaImportadoNaFilaAntiga(bloco.hash));
+      if (jaImportado) {
         linhas.push({ hash: bloco.hash, title: null, system: null, gm: null, situacao: 'ja_importado', motivo: 'já importado' });
         continue;
       }
@@ -186,6 +203,7 @@ async function processarBlocoColado(
   systems: Awaited<ReturnType<typeof carregarCatalogos>>['systems'],
   catalogs: Awaited<ReturnType<typeof carregarCatalogos>>['catalogs'],
 ): Promise<ResultadoBlocoColado> {
+  if (await jaImportadoNaFilaAntiga(bloco.hash)) return 'ignored';
   const existing = await mensagemColadaExistente(bloco.hash);
   const message = existing ?? await inserirBlocoColado(bloco.segment, bloco.hash, bloco.authorName, opts.threadName);
   if (await draftDaMensagem(message.id)) return 'ignored';

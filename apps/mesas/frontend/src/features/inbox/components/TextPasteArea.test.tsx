@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { TextPasteArea } from './TextPasteArea';
 import type { InboxPreviewResult } from '../types';
@@ -56,6 +56,22 @@ describe('TextPasteArea (spec 108 R2 e R4)', () => {
     render(<TextPasteArea />);
     expect(screen.getByLabelText('Incluir mesas pagas na importação')).not.toBeChecked();
     expect(screen.getByLabelText('Importar só mesas com contato confirmado')).not.toBeChecked();
+  });
+
+  it('resposta de prévia antiga não repõe o resultado depois de mudar uma opção', async () => {
+    let responder!: (previa: InboxPreviewResult) => void;
+    vi.mocked(inboxApi.previewText).mockReturnValueOnce(new Promise((resolve) => { responder = resolve; }));
+    render(<TextPasteArea />);
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: TEXTO } });
+    fireEvent.click(screen.getByRole('button', { name: /Analisar texto/ }));
+    fireEvent.click(screen.getByLabelText('Importar só mesas com contato confirmado'));
+
+    await act(async () => {
+      responder(PREVIA);
+    });
+
+    expect(screen.queryByText('Mesa A')).not.toBeInTheDocument();
   });
 
   it('analisar pede a prévia com as opções e não grava nada', async () => {

@@ -49,6 +49,8 @@ export function TextPasteArea({ onImportSuccess, titleHint }: TextPasteAreaProps
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // Token da rodada corrente: tick de rodada anterior (limpou, trocou, desmontou) não escreve estado.
   const acompanhamentoRef = useRef<{ token: number; timer: ReturnType<typeof setTimeout> | null }>({ token: 0, timer: null });
+  // Cada invalidação da prévia (texto ou opção muda) avança o contador; resposta de prévia antiga é descartada.
+  const previaRef = useRef(0);
 
   const pararAcompanhamento = useCallback(() => {
     acompanhamentoRef.current.token++;
@@ -76,12 +78,14 @@ export function TextPasteArea({ onImportSuccess, titleHint }: TextPasteAreaProps
   const handleTextChange = (value: string) => {
     if (busy === 'importing') return;
     setText(value);
+    previaRef.current++;
     limparPrevia();
   };
 
-  const mudarOpcao = (setter: (value: boolean) => void) => (value: boolean) => {
+  const mudarOpcao = (setter: (value: boolean) => void, value: boolean) => {
     if (busy === 'importing') return;
     setter(value);
+    previaRef.current++;
     limparPrevia();
   };
 
@@ -103,8 +107,10 @@ export function TextPasteArea({ onImportSuccess, titleHint }: TextPasteAreaProps
     if (atual.parsed > 0) onImportSuccess?.();
     setSelected(new Set());
     // Recarrega a prévia: os importados passam a "Já importado".
+    const previa = previaRef.current;
     try {
       const nova = await inboxApi.previewText(contexto.text, contexto.titleHint, contexto.options);
+      if (previa !== previaRef.current) return;
       setPreview(nova);
       // R4: o que foi marcado e não aparece como já importado na prévia nova ficou de fora.
       setFalhas(nova.rows.filter((row) =>
@@ -154,9 +160,13 @@ export function TextPasteArea({ onImportSuccess, titleHint }: TextPasteAreaProps
 
     setBusy('previewing');
     limparPrevia();
+    const previa = ++previaRef.current;
     try {
-      setPreview(await inboxApi.previewText(text, titleHint, options));
+      const nova = await inboxApi.previewText(text, titleHint, options);
+      if (previa !== previaRef.current) return;
+      setPreview(nova);
     } catch (err) {
+      if (previa !== previaRef.current) return;
       const message = err instanceof Error ? err.message : 'Erro ao analisar o texto.';
       setErrorMessage(message);
       toast.error(message);
@@ -201,9 +211,9 @@ export function TextPasteArea({ onImportSuccess, titleHint }: TextPasteAreaProps
 
       <ImportOptionToggles
         acceptPaidTables={acceptPaidTables}
-        onAcceptPaidTablesChange={mudarOpcao(setAcceptPaidTables)}
+        onAcceptPaidTablesChange={(value) => mudarOpcao(setAcceptPaidTables, value)}
         requireExplicitContact={requireExplicitContact}
-        onRequireExplicitContactChange={mudarOpcao(setRequireExplicitContact)}
+        onRequireExplicitContactChange={(value) => mudarOpcao(setRequireExplicitContact, value)}
       />
 
       <div className="flex items-center gap-3 flex-wrap">

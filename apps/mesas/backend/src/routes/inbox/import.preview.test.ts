@@ -2,6 +2,7 @@ import express from 'express';
 import request from 'supertest';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import importRouter from './import.js';
+import { IMPORT_TEXT_MAX_CHARS } from './utils.js';
 import { parseDiscordRawMessage } from '../../discord/parseDiscordRawMessage.js';
 
 // Prévia (spec 108 R4): nenhuma escrita. Qualquer insert/update/delete no db faz a rota responder 500.
@@ -95,6 +96,13 @@ describe('POST /import-text/preview (spec 108 R4)', () => {
 
   it('rejeita texto vazio sem tocar no parser', async () => {
     const res = await request(app()).post('/import-text/preview').send({ text: '' });
+
+    expect(res.status).toBe(400);
+    expect(parseDiscordRawMessage).not.toHaveBeenCalled();
+  });
+
+  it('rejeita texto acima do teto sem tocar no parser', async () => {
+    const res = await request(app()).post('/import-text/preview').send({ text: 'a'.repeat(IMPORT_TEXT_MAX_CHARS + 1) });
 
     expect(res.status).toBe(400);
     expect(parseDiscordRawMessage).not.toHaveBeenCalled();

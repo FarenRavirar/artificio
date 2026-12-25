@@ -883,7 +883,8 @@ async function buildClosedTablePayload(table: {
       .executeTakeFirst();
     // Spec 108 §7.5: em mesa de anunciante o mestre é `actual_gm_name`; o nome de quem publicou não entra aqui.
     const closedByGm = table.archived_by === table.gm_user_id;
-    closedByName = table.publisher_role === 'announcer'
+    // Encerramento administrativo em mesa de anunciante mostra quem arquivou (archived_by), não o mestre anunciado.
+    closedByName = (table.publisher_role === 'announcer' && closedByGm)
       ? table.actual_gm_name?.trim() || null
       : (closedByGm
         ? table.master_display_name?.trim() || actor?.nickname

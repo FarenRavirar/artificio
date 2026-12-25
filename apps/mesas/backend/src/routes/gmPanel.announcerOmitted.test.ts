@@ -89,6 +89,16 @@ async function put(row: Record<string, unknown>, body: Record<string, unknown>) 
   return request(makeApp()).put('/api/v1/gm/tables/table-1').send(body);
 }
 
+function expectGravado(campos: Record<string, unknown>) {
+  expect(TableRepository.updateTableWithRelations).toHaveBeenCalledWith(
+    'table-1',
+    null,
+    expect.objectContaining(campos),
+    undefined,
+    undefined,
+  );
+}
+
 describe('PUT /api/v1/gm/tables/:id — anunciante sem mestre (spec 108 §7.5)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -105,26 +115,14 @@ describe('PUT /api/v1/gm/tables/:id — anunciante sem mestre (spec 108 §7.5)',
     const res = await put(savedRow({ gm_omitted: true }), { publisher_role: 'announcer', actual_gm_name: null });
 
     expect(res.status).toBe(200);
-    expect(TableRepository.updateTableWithRelations).toHaveBeenCalledWith(
-      'table-1',
-      null,
-      expect.objectContaining({ publisher_role: 'announcer', actual_gm_name: null, gm_omitted: true }),
-      undefined,
-      undefined,
-    );
+    expectGravado({ publisher_role: 'announcer', actual_gm_name: null, gm_omitted: true });
   });
 
   it('desliga a marca quando o nome válido é preenchido', async () => {
     const res = await put(savedRow({ gm_omitted: true }), { publisher_role: 'announcer', actual_gm_name: 'Mestre Real' });
 
     expect(res.status).toBe(200);
-    expect(TableRepository.updateTableWithRelations).toHaveBeenCalledWith(
-      'table-1',
-      null,
-      expect.objectContaining({ actual_gm_name: 'Mestre Real', gm_omitted: false }),
-      undefined,
-      undefined,
-    );
+    expectGravado({ actual_gm_name: 'Mestre Real', gm_omitted: false });
   });
 
   it('sem marca salva, nome null vira 400 no campo actual_gm_name', async () => {

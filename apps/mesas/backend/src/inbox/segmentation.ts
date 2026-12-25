@@ -117,9 +117,12 @@ function splitByHeaders(rawText: string): string[] {
 // cargo): grupo 2 = nome curto, sem ":" nem ",", e que não comece com palavra de
 // agenda ("Sexta — 20:00" numa linha de horário NÃO é autor, senão parte o anúncio
 // e some com o horário). A linha inteira é casada.
-const AGENDA_WORD_RE = '(?:dias?|hor[aá]rios?|in[ií]cio|sess(?:[ãaõo]es?|[ãa]o)|sexta(?:-feira)?|s[aá]bado|domingo|segunda(?:-feira)?|ter[cç]a(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|a definir|flex[ií]vel|data)';
+// Plurais ("Sextas", "Sábados") e abreviações ("Seg", "Qui") também são palavras de agenda.
+const AGENDA_WORD_RE = '(?:dias?|hor[aá]rios?|in[ií]cio|sess(?:[ãaõo]es?|[ãa]o)|sextas?(?:-feiras?)?|s[aá]bados?|domingos?|segundas?(?:-feiras?)?|ter[cç]as?(?:-feiras?)?|quartas?(?:-feiras?)?|quintas?(?:-feiras?)?|seg|ter|qua|qui|sex|s[aá]b|dom|a definir|flex[ií]vel|data)';
+// Sem quantificador aninhado sobre espaço: o nome do cargo começa e termina em não-espaço.
+// Com a versão antiga, uma linha com muitos espaços antes de "—" custava O(n²) (ReDoS, CodeQL/Greptile).
 const AUTHOR_HEADER_RE = new RegExp(
-  `^[ \\t]*(?:([^\\n—:,]*?)[ \\t]*,?[ \\t]*Ícone de cargo,[^\\n—]*|(?!${AGENDA_WORD_RE}(?=[ \\t,—\\r]|$))([^\\s—:,][^\\n—:,]{0,39}))[ \\t]*,?[ \\t]*—[^\\n—]*?\\d{1,2}:\\d{2}[ \\t\\r]*$`,
+  `^[ \\t]*(?:(?:([^\\s—:,](?:[^\\n—:,]*[^\\s—:,])?)[ \\t]*,?[ \\t]*)?Ícone de cargo,[^\\n—]*|(?!${AGENDA_WORD_RE}(?=[ \\t,—\\r]|$))([^\\s—:,][^\\n—:,]{0,39}))[ \\t]*,?[ \\t]*—[^\\n—]*?\\d{1,2}:\\d{2}[ \\t\\r]*$`,
   'gimu',
 );
 

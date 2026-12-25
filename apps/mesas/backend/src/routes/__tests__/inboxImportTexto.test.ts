@@ -115,6 +115,23 @@ describe('POST /import-text — texto colado usa o motor real (spec 108 R2, §7.
     expect(linhas('discord_import_table_drafts')).toHaveLength(drafts);
   });
 
+  it('texto já importado na fila antiga (import_messages com rascunho) conta como já importado e não cria rascunho', async () => {
+    const previa = await request(makeApp()).post('/import-text/preview').send({ text: ANUNCIO_SEM_CONTATO });
+    const hash = previa.body.data.rows[0].hash as string;
+    linhas('import_messages').push({ id: 'legacy-1', content_hash: hash });
+    linhas('discord_import_table_drafts').push({ id: 'draft-legacy', import_message_id: 'legacy-1' });
+    const rascunhos = linhas('discord_import_table_drafts').length;
+
+    const outra = await request(makeApp()).post('/import-text/preview').send({ text: ANUNCIO_SEM_CONTATO });
+    expect(outra.body.data.rows[0].situacao).toBe('ja_importado');
+
+    const { res, resultado } = await importar({ text: ANUNCIO_SEM_CONTATO });
+    expect(res.status).toBe(202);
+    expect(resultado?.parsed).toBe(0);
+    expect(linhas('discord_import_messages')).toHaveLength(0);
+    expect(linhas('discord_import_table_drafts')).toHaveLength(rascunhos);
+  });
+
   it('mesa paga é recusada sem acceptPaidTables e entra com acceptPaidTables=true', async () => {
     const recusada = await importar({ text: ANUNCIO_PAGO, acceptPaidTables: false });
     expect(recusada.resultado?.parsed).toBe(0);
