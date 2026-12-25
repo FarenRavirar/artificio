@@ -150,12 +150,12 @@ describe('TableCardComponent — semântica de links', () => {
 
 // Spec 108 §3: vagas em texto, horário a combinar, capa ausente ou quebrada.
 describe('TableCardComponent — vagas, horário e capa (spec 108)', () => {
-  function renderCard(card: TableCard) {
+  function renderCard(card: TableCard, coverSizes?: string) {
     const queryClient = new QueryClient();
     const { container } = render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
-          <TableCardComponent table={card} />
+          <TableCardComponent table={card} coverSizes={coverSizes} />
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -177,6 +177,13 @@ describe('TableCardComponent — vagas, horário e capa (spec 108)', () => {
     const container = renderCard({ ...table, cover_url: null });
     expect(container.querySelector('article img')).toBeNull();
     expect(container.textContent).toContain('Dungeons & Dragons');
+  });
+
+  it('a capa usa o `sizes` que a grade passa, e o do catálogo quando não passa', () => {
+    const capa = 'https://res.cloudinary.com/dnln0btbo/image/upload/v1788537783/mesas_rpg/abc123.jpg';
+    const daGrade = '(min-width: 1200px) 370px, 100vw';
+    expect(renderCard({ ...table, cover_url: capa }, daGrade).querySelector('article img')?.getAttribute('sizes')).toBe(daGrade);
+    expect(renderCard({ ...table, cover_url: capa }).querySelector('article img')?.getAttribute('sizes')).toContain('280px');
   });
 
   it('troca a capa quebrada pelo fundo com o nome do sistema', () => {

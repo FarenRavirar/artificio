@@ -18,4 +18,4 @@
 - [x] T10 — Filtros e `FilterDrawer`.
 - [x] T11 — Cores de status, `R$` com vírgula, dia com acento, hover.
 - [x] T12 — Faixa "Catálogo" e "Reportar / Sugerir" (`packages/ui` se preciso: aprovação). §5.
-- [x] T13 — Aceites §6 e §7.6; capturas para o mantenedor. Limitação: links de sistema e VTT só aparecem com website_url cadastrado no catálogo; alvo de 44px deles medido com URL simulada.
+- [x] T13 — Aceites §6 e §7.6; capturas para o mantenedor. Links de sistema e VTT dependem de `website_url` cadastrado.

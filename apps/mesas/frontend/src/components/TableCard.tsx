@@ -290,9 +290,12 @@ function useTableCardTracking(slug: string) {
 export function TableCardComponent({
   table,
   priority = false,
+  coverSizes = CARD_COVER_SIZES,
 }: {
   readonly table: TableCard;
   readonly priority?: boolean;
+  /** `sizes` da capa: cada grade declara a largura da sua coluna (ver `MestreTablesGrid`). */
+  readonly coverSizes?: string;
 }) {
   const { isFull } = getSlotsVisualState(table);
   const { handleMouseEnter, handleClick } = useTableCardTracking(table.slug);
@@ -317,7 +320,7 @@ export function TableCardComponent({
           /* O card recorta em 16/9: sem `object-position` cortaria pelo centro e
              ignoraria o enquadramento que o mestre escolheu. */
           <img
-            {...tableImageAttrs(coverUrl, { sizes: CARD_COVER_SIZES, priority })}
+            {...tableImageAttrs(coverUrl, { sizes: coverSizes, priority })}
             alt={table.title}
             className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
             style={{

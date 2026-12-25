@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from './AppShell';
 
@@ -56,6 +56,17 @@ function montar(rota: string) {
   );
 }
 
+// Dentro do AppShell, para o teste trocar de rota sem depender de URL externa.
+function Navegador() {
+  const navegar = useNavigate();
+  return (
+    <>
+      <button type="button" onClick={() => navegar('/login')}>ir-login</button>
+      <button type="button" onClick={() => navegar('/catalogo')}>ir-catalogo</button>
+    </>
+  );
+}
+
 const botaoFlutuante = () =>
   screen.getByRole('button', { name: 'Reportar problema ou sugerir melhoria' });
 
@@ -86,5 +97,24 @@ describe('AppShell — Reportar / Sugerir (spec 108 §5)', () => {
     expect(
       screen.queryByRole('button', { name: 'Reportar problema ou sugerir melhoria' }),
     ).toBeNull();
+  });
+
+  it('modal aberto some ao entrar em /login e não reabre ao voltar', () => {
+    render(
+      <MemoryRouter initialEntries={['/catalogo']}>
+        <AppShell>
+          <Navegador />
+        </AppShell>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(botaoFlutuante());
+    expect(screen.getByRole('dialog', { name: 'Feedback' })).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'ir-login' }));
+    expect(screen.queryByRole('dialog', { name: 'Feedback' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'ir-catalogo' }));
+    expect(screen.queryByRole('dialog', { name: 'Feedback' })).toBeNull();
   });
 });

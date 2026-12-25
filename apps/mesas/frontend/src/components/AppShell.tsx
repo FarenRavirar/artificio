@@ -38,7 +38,15 @@ export const AppShell = ({ children }: AppShellProps) => {
 
   const [isChangelogOpen, setIsChangelogOpen] = useState(false);
   const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
-  const feedbackMenuItems = isFeedbackHiddenPath(location.pathname)
+  const feedbackHidden = isFeedbackHiddenPath(location.pathname);
+  // Entrar numa rota sem feedback fecha o modal: senão ele reabriria ao voltar.
+  // Ajuste de estado durante o render (padrão do React, sem efeito em cascata).
+  const [feedbackHiddenPrev, setFeedbackHiddenPrev] = useState(feedbackHidden);
+  if (feedbackHidden !== feedbackHiddenPrev) {
+    setFeedbackHiddenPrev(feedbackHidden);
+    if (feedbackHidden) setIsFeedbackOpen(false);
+  }
+  const feedbackMenuItems = feedbackHidden
     ? undefined
     : [{ label: 'Reportar / Sugerir', onSelect: () => setIsFeedbackOpen(true) }];
 
@@ -87,7 +95,7 @@ export const AppShell = ({ children }: AppShellProps) => {
       </div>
       <Footer />
       <FeedbackButton onOpen={() => setIsFeedbackOpen(true)} />
-      {isFeedbackOpen && <FeedbackModal onClose={() => setIsFeedbackOpen(false)} />}
+      {isFeedbackOpen && !feedbackHidden && <FeedbackModal onClose={() => setIsFeedbackOpen(false)} />}
       <ChangelogModal isOpen={isChangelogOpen} onClose={() => setIsChangelogOpen(false)} />
     </div>
   );
