@@ -820,6 +820,12 @@ export function useTableEditor({ initialData, onPublished }: TableEditorOptions)
       signals: ParserSignals | null,
     ) => {
       replaceState(next);
+      // Preço que o anúncio trouxe é dado, não espelho: sai do acompanhamento mesmo com valor igual ao espelhado.
+      const follow = priceFollowRef.current;
+      priceFollowRef.current = {
+        priceValue: extractedFields.includes('priceValue') ? 'person' : follow.priceValue,
+        priceValueMonthly: extractedFields.includes('priceValueMonthly') ? 'person' : follow.priceValueMonthly,
+      };
       setParserFilledFields(new Set(extractedFields as string[]));
       setParserSignals(signals);
     },

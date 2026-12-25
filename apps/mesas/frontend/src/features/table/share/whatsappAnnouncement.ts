@@ -303,6 +303,15 @@ function buildPublicTableUrl(table: TableDetail, publicOrigin?: string): string 
  * principal dentro do limite de complexidade cognitiva (achado SonarQube) sem
  * mudar o texto gerado — os testes do anúncio seguem como contrato.
  */
+// Pacote mensal: linha guardada por price_type para nunca vazar preço mensal em
+// mesa gratuita. Igual ao avulso não se anuncia.
+function packageLine(price: number | undefined, monthly: number | undefined): string {
+  if (monthly === undefined || monthly === price) return '';
+  const savings = price === undefined ? null : packageSavingsPercent(price, monthly);
+  const discount = savings !== null && savings > 0 ? ` (economize ~${savings}%)` : '';
+  return `Pacote mensal: R$ ${formatPriceBR(monthly)} / sessão${discount}`;
+}
+
 function buildPriceBlock(table: TableDetail): string {
   // Doações são exclusivas de mesa gratuita (regra de schema no backend); o
   // anúncio guarda por price_type para nunca vazar linha de doação em mesa paga.
@@ -320,17 +329,12 @@ function buildPriceBlock(table: TableDetail): string {
   const isPaid = table.price_type === 'paga';
   const price = isPaid ? toPriceNumber(table.price_value) : undefined;
   const monthly = isPaid ? toPriceNumber(table.price_value_monthly) : undefined;
-  const savings = price !== undefined && monthly !== undefined ? packageSavingsPercent(price, monthly) : null;
   const frequency = isPaid ? priceFrequencyLabel(table.price_frequency) : null;
 
   return joinNonEmpty([
     table.billing_text,
     price === undefined ? '' : `Valor: R$ ${formatPriceBR(price)} / sessão`,
-    // Pacote mensal: linha guardada por price_type para nunca vazar preço
-    // mensal em mesa gratuita (mesmo invariante acima). Igual ao avulso não se anuncia.
-    monthly === undefined || monthly === price
-      ? ''
-      : `Pacote mensal: R$ ${formatPriceBR(monthly)} / sessão${savings !== null && savings > 0 ? ` (economize ~${savings}%)` : ''}`,
+    packageLine(price, monthly),
     frequency ? `Cobrança: ${frequency}` : '',
     table.session_zero_free ? 'Sessão zero gratuita' : '',
     donations,

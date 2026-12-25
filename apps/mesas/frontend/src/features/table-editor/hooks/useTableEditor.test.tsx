@@ -1555,6 +1555,47 @@ describe('Fase 6 — prévia do parser: marcas e sinais (T6.2, R5)', () => {
     expect(result.current.state.priceValueMonthly).toBe('15');
   });
 
+  it('pacote que o anúncio traz com o mesmo valor espelhado não segue mais o avulso', async () => {
+    const { result } = renderHook(() =>
+      useTableEditor({ initialData: makeValidState(), onPublished: vi.fn() }),
+    );
+
+    act(() => result.current.editPriceField('priceValue', '12,50'));
+    expect(result.current.state.priceValueMonthly).toBe('12,50');
+
+    // O anúncio traz o pacote com o mesmo valor: é dado do anúncio, não espelho.
+    await act(async () => {
+      result.current.applyParserPreview(
+        { ...result.current.state, parseCaseId: 'case-3' },
+        ['priceValueMonthly'],
+        null,
+      );
+    });
+
+    act(() => result.current.editPriceField('priceValue', '15'));
+    expect(result.current.state.priceValueMonthly).toBe('12,50');
+  });
+
+  it('avulso que o anúncio traz com o mesmo valor espelhado não segue mais o pacote', async () => {
+    const { result } = renderHook(() =>
+      useTableEditor({ initialData: makeValidState(), onPublished: vi.fn() }),
+    );
+
+    act(() => result.current.editPriceField('priceValueMonthly', '50'));
+    expect(result.current.state.priceValue).toBe('50');
+
+    await act(async () => {
+      result.current.applyParserPreview(
+        { ...result.current.state, parseCaseId: 'case-4' },
+        ['priceValue'],
+        null,
+      );
+    });
+
+    act(() => result.current.editPriceField('priceValueMonthly', '60'));
+    expect(result.current.state.priceValue).toBe('50');
+  });
+
   it('applyParserPreview registra os campos preenchidos e os sinais; replaceState limpa ambos', async () => {
     const { result } = renderHook(() =>
       useTableEditor({ initialData: makeValidState(), onPublished: vi.fn() }),

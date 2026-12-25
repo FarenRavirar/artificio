@@ -176,11 +176,12 @@ export function MestreFeaturedTable({ table }: Props) {
 
           <div className="mestre-featured-table-footer">
             <SlotsIndicator table={table} />
-            {table.price_type === 'gratuita' ? (
+            {table.price_type === 'gratuita' && (
               <span className="mestre-featured-table-price mestre-featured-table-price--free">
                 Gratuito
               </span>
-            ) : price ? (
+            )}
+            {table.price_type !== 'gratuita' && price ? (
               <span className="mestre-featured-table-price">
                 R$ {formatPriceBR(price)}
                 <span className="mestre-featured-table-price-suffix"> / sessão</span>

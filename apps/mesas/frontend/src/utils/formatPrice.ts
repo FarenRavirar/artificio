@@ -6,7 +6,9 @@ export function formatPriceBR(value: number): string {
 
 // Valor de preço vindo de API/tabela: número ou texto numérico ("12.50"). Não numérico vira undefined.
 export function toPriceNumber(raw: unknown): number | undefined {
-  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : undefined;
+  if (typeof raw !== 'string' || raw.trim() === '') return undefined;
+  const n = Number(raw);
   return Number.isFinite(n) ? n : undefined;
 }
 
