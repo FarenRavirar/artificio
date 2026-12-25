@@ -20,7 +20,8 @@ export function MestreSkeleton() {
       </section>
 
       {/* Grid skeleton */}
-      <div className="container mx-auto px-6 py-16 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+      {/* Mesma grade de `MestreTablesGrid` (`.tables-grid`), para o skeleton não mudar o layout. */}
+      <div className="container mx-auto px-6 py-16 tables-grid">
         {Array.from({ length: 6 }).map((_, idx) => (
           <TableCardSkeleton key={idx} />
         ))}

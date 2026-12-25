@@ -25,8 +25,11 @@ import type {
   StyleOption,
 } from '../services/catalogService';
 import {
+  PRICE_TYPE_OPTIONS,
+  PUBLIC_MODALITY_OPTIONS,
   SORT_VALUES,
   activeCatalogFiltersCount,
+  pickOptional,
   type DaypartOption,
   type TableTypeOption,
   type WeekdayOption,
@@ -47,13 +50,16 @@ const updateFilter = <K extends keyof CatalogFilters>(
   setFilters((prev) => ({ ...prev, [key]: value, ...(key === 'page' ? {} : { page: 1 }) }));
 };
 
+// Modalidade e preço entram no draft porque, no celular, moram no drawer (spec 108 §2).
 type AdvancedFiltersDraft = Pick<
   CatalogFilters,
-  'experience' | 'type' | 'seal' | 'styles' | 'weekdays' | 'dayparts'
+  'modality' | 'priceType' | 'experience' | 'type' | 'seal' | 'styles' | 'weekdays' | 'dayparts'
 >;
 
 /** Estado vazio do draft — uma definição só, usada no "Limpar" e na comparação. */
 const EMPTY_ADVANCED_DRAFT: AdvancedFiltersDraft = {
+  modality: '',
+  priceType: '',
   experience: '',
   type: '',
   seal: '',
@@ -64,6 +70,8 @@ const EMPTY_ADVANCED_DRAFT: AdvancedFiltersDraft = {
 
 function advancedFiltersFrom(filters: CatalogFilters): AdvancedFiltersDraft {
   return {
+    modality: filters.modality,
+    priceType: filters.priceType,
     experience: filters.experience,
     type: filters.type,
     seal: filters.seal,
@@ -87,7 +95,7 @@ const CatalogEmptyState = ({ activeFiltersCount, onClearFilters }: CatalogEmptyS
       <button
         type="button"
         onClick={onClearFilters}
-        className="text-[var(--brand-solid-fg)] bg-[var(--brand-solid)] hover:bg-[var(--brand-solid-hover)] px-6 py-3 rounded-lg font-semibold transition-colors"
+        className="text-[var(--fg)] border border-[var(--line)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-strong)] px-6 py-3 rounded-lg font-semibold transition-colors"
       >
         Limpar todos os filtros
       </button>
@@ -468,62 +476,37 @@ export const CatalogoPage = () => {
   // RENDER
   // ============================================================================
 
-  const showEmptyState = !isLoading && !isRefreshing && tables.length === 0;
+  // Com erro, o estado vazio não aparece junto: "Nenhuma mesa" com falha de rede seria mentira.
+  const showEmptyState = !isLoading && !isRefreshing && tables.length === 0 && !error;
   const tableCards = renderTableCards(isLoading, tables);
 
   return (
     <main className="min-h-screen overflow-x-hidden bg-[var(--surface)] text-[var(--fg)]">
-      {/* HERO — bug real achado pelo mantenedor (2026-07-18): fundo usava hex
-          cru (#0B1220/#13213f), que NUNCA remapeia em tema light (só
-          bg-[var(--color-artificio-blue)] tem essa regra em index.css), mas
-          o texto (text-white) remapeia pra tinta escura em light — resultado:
-          texto escuro sobre fundo que continua escuro. Bug pré-existente,
-          nunca notado porque ninguém tinha testado o catálogo em light antes.
-          Fix: usar a MESMA variável que o resto do app (AppShell) usa pro
-          fundo sempre-escuro-que-também-vira-light, pra fundo e texto
-          remaparem juntos e coerente com o resto do produto.
-          Fase 2 (spec 094, R1): a busca saiu do hero — busca geral é UMA, na
-          barra do catálogo. Hero mantém só o chamado de anúncio. */}
-      <section className="relative w-full overflow-hidden bg-[var(--color-artificio-blue)] text-white py-10 lg:py-12">
-        <div className="container relative z-10 mx-auto space-y-4 px-6 text-center">
-          <p className="eyebrow">
-            ◆ {totalCount}+ mesas abertas · comunidade Artifício RPG
-          </p>
-
-          <h1 className="text-3xl font-extrabold tracking-tight lg:text-5xl">
-            Encontre uma mesa de RPG em{' '}
-            <span className="text-[var(--color-artificio-orange)]">30 segundos</span>
-          </h1>
-
-          <p className="mx-auto max-w-xl text-sm leading-relaxed text-white/70">
-            D&amp;D, Tormenta, Vampiro e dezenas de outros sistemas. Online ou presencial.
-            De mestres da comunidade Artifício e parceiros.
-          </p>
-
-          <div className="flex items-center justify-center gap-3 pt-2">
-            <button
-              id="btn-anunciar-mesa-home"
-              type="button"
-              onClick={handleAnnounceTable}
-              /* Par sólido de marca, não laranja cru + `text-white`: medido, o
-                 rótulo é `text-sm font-semibold` (14px/600), que NÃO é "texto
-                 grande" no WCAG 2.2 (pede 18,66px bold ou 24px), então o limite
-                 é 4,5:1. `#ff5722` com branco mede 3,16:1 e o hover (`#e64a19`)
-                 3,92:1 — os dois reprovam. O par --brand-solid/--brand-solid-fg
-                 existe para isto e vira JUNTO por tema: claro 4,70:1 (#cf4317 +
-                 branco), escuro 6,00:1 (#ff5722 + navy). Mesma correção de
-                 `TableCard.tsx:506`. */
-              className="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-full bg-[var(--brand-solid)] px-5 py-2.5 text-sm font-semibold text-[var(--brand-solid-fg)] transition-colors duration-200 hover:bg-[var(--brand-solid-hover)]"
-            >
-              <Megaphone className="h-4 w-4" />
-              Anunciar Mesa
-            </button>
+      <div className="mx-auto w-full max-w-[1200px] px-4 sm:px-6">
+        {/* TOPO — H1 e subtítulo; "Anunciar mesa" secundário à direita (spec 108 §3).
+            A busca é UMA, na barra de filtros (spec 094, R1). */}
+        <header className="flex flex-wrap items-end justify-between gap-4 pt-8 lg:pt-10">
+          <div className="min-w-0">
+            <h1 className="text-balance text-3xl font-extrabold tracking-tight text-[var(--fg)] lg:text-4xl">
+              Encontre sua mesa de RPG
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--fg-muted)]">
+              D&amp;D, Tormenta, Vampiro e outros sistemas, online ou presencial.
+            </p>
           </div>
-        </div>
-      </section>
+          <button
+            id="btn-anunciar-mesa-home"
+            type="button"
+            onClick={handleAnnounceTable}
+            className="flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] px-5 py-2.5 text-sm font-semibold text-[var(--fg)] transition-colors duration-200 hover:bg-[var(--surface-strong)]"
+          >
+            <Megaphone className="h-4 w-4" />
+            Anunciar mesa
+          </button>
+        </header>
 
       {systemsTreeError && (
-        <section className="container mx-auto px-4 pt-10 pb-4 sm:px-6" aria-live="polite">
+        <section className="pt-6 pb-4" aria-live="polite">
           <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 flex items-center justify-between gap-3">
             <p className="text-sm text-amber-100">{systemsTreeError}</p>
             <button
@@ -579,6 +562,42 @@ export const CatalogoPage = () => {
         onApply={applyMobileAdvancedFilters}
         isApplying={isRefreshing}
       >
+        <div className="space-y-4">
+          <div>
+            <label htmlFor="catalog-drawer-modality" className="mb-1 block text-sm font-semibold text-[var(--fg)]">Modalidade</label>
+            <select
+              id="catalog-drawer-modality"
+              value={mobileAdvancedDraft.modality}
+              onChange={(event) => setMobileAdvancedDraft((previous) => ({
+                ...previous,
+                modality: pickOptional(event.target.value, PUBLIC_MODALITY_OPTIONS.map((option) => option.value)),
+              }))}
+              className="app-select h-11 w-full min-w-0"
+            >
+              <option value="">Modalidade</option>
+              {PUBLIC_MODALITY_OPTIONS.map(({ value, label }) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="catalog-drawer-price" className="mb-1 block text-sm font-semibold text-[var(--fg)]">Preço</label>
+            <select
+              id="catalog-drawer-price"
+              value={mobileAdvancedDraft.priceType}
+              onChange={(event) => setMobileAdvancedDraft((previous) => ({
+                ...previous,
+                priceType: pickOptional(event.target.value, PRICE_TYPE_OPTIONS.map((option) => option.value)),
+              }))}
+              className="app-select h-11 w-full min-w-0"
+            >
+              <option value="">Preço</option>
+              {PRICE_TYPE_OPTIONS.map(({ value, label }) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+          </div>
+        </div>
         <CatalogAdvancedFilters
           filters={mobileAdvancedDraft}
           styleFacets={styleFacets}
@@ -594,7 +613,7 @@ export const CatalogoPage = () => {
       </FilterDrawer>
 
       {/* CONTEÚDO */}
-      <section className="px-4 py-8 sm:px-6 lg:py-10">
+      <section className="py-8 lg:py-10">
         {/* LINHA DE CONTEXTO */}
         <div className="mb-6 space-y-4">
           {isRefreshing && (
@@ -641,11 +660,11 @@ export const CatalogoPage = () => {
                 887px cada. `auto-fill` mantém as trilhas, então o card conserva
                 o tamanho com 1, 2 ou 20 resultados — com 19 mesas a grade já
                 produzia 6 colunas de 282px, que é o alvo.
-                O teto de 420px (em vez de `1fr`) fecha o outro lado: `1fr` não
-                tem máximo, e numa fileira incompleta os cards voltariam a
-                esticar. `justify-center` centra as trilhas quando sobra
-                largura, em vez de deixar tudo alinhado à esquerda. */}
-            <div className="grid min-w-0 grid-cols-1 justify-center gap-5 md:grid-cols-2 xl:grid-cols-[repeat(auto-fill,minmax(280px,420px))]">
+                `1fr` sem teto no card: com `auto-fill` a trilha continua existindo,
+                então um resultado ocupa uma coluna de ~273px (container de 1200px,
+                4 trilhas), não a largura toda (spec 108 §3). `min(270px,100%)` deixa
+                a trilha encolher no celular, onde 270px estouraria a tela. */}
+            <div className="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(270px,100%),1fr))] gap-5 [&>*]:w-full">
               {tableCards}
             </div>
 
@@ -668,6 +687,7 @@ export const CatalogoPage = () => {
           </>
         )}
       </section>
+      </div>
     </main>
   );
 };

@@ -10,7 +10,7 @@ interface ResultsHeaderProps {
 
 export function ResultsHeader({ count, sort, onSortChange, isLoading, hasMore }: ResultsHeaderProps) {
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-[var(--line)] py-4">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--line)] py-4">
       {/* Contador.
 
           `<h2>` e não `<div>` (spec 103, T3.3): medido, o catálogo saltava de

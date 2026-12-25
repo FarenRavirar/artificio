@@ -106,6 +106,12 @@ export interface HeaderProps {
   changelogHasBadge?: boolean;
   /** Conta local do serviço: label e href p/ o item "Conta <Serviço>" no menu. */
   serviceAccount?: { label: string; href: string };
+  /**
+   * Ações extras no painel mobile (abaixo de ≤860px), no rodapé de ferramentas. Não vão
+   * para o dropdown do avatar: são ações do app que o celular não tem na barra (spec 108
+   * §5, "Reportar / Sugerir"). Visíveis também deslogado.
+   */
+  menuExtraItems?: { label: string; onSelect: () => void }[];
 }
 
 function getInitials(name: string) {
@@ -143,6 +149,7 @@ export function Header({
   onOpenChangelog,
   changelogHasBadge = false,
   serviceAccount,
+  menuExtraItems,
 }: HeaderProps) {
   const session = useSession();
   const { user, loading } = sessionOverride ?? session;
@@ -159,7 +166,9 @@ export function Header({
 
      A BUSCA não entra: ela continua exposta na barra em ≤860px (aceite 2 de T7.1), e
      repeti-la daria dois controles para a mesma ação. */
-  const hasPanelTools = Boolean((showChangelog && onOpenChangelog) || showThemeToggle);
+  const hasPanelTools = Boolean(
+    (showChangelog && onOpenChangelog) || showThemeToggle || (menuExtraItems && menuExtraItems.length > 0),
+  );
   const hasEmbeddedSearch = showSearch && Boolean(onSearchChange);
 
   const [open, setOpen] = useState(false);
@@ -522,6 +531,19 @@ export function Header({
           */}
           {hasPanelTools ? (
             <div className="artificio-mobile-nav-footer">
+              {menuExtraItems?.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  className="artificio-mobile-nav-action"
+                  onClick={() => {
+                    setNavOpen(false);
+                    item.onSelect();
+                  }}
+                >
+                  {item.label}
+                </button>
+              ))}
               {showChangelog && onOpenChangelog ? (
                 <ChangelogButton
                   hasBadge={changelogHasBadge}

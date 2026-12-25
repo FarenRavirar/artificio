@@ -16,3 +16,6 @@ docker-entrypoint.sh text eol=lf
 # `check-typescript-7-readiness.test.mjs`, que passam no CI (Linux, LF) e
 # falhavam só local (spec 105).
 *.mjs text eol=lf
+
+# Patches do pnpm: CRLF no checkout muda o sha256 e o pnpm instala sem o patch (lock nao bate).
+patches/*.patch text eol=lf

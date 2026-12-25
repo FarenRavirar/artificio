@@ -53,7 +53,13 @@ describe('spec 099 phase F visual contracts', () => {
     const tableCard = source('../components/TableCard.tsx');
     const linksCss = source('../components/LinksManager.css');
 
-    expect(tableCard).toContain('inline-flex min-h-6');
+    // Spec 108 §3: alvo de 44px no celular (`min-h-11`); 24px a partir do md.
+    expect(tableCard).toContain('inline-flex min-h-11 md:min-h-6');
+    // Link do sistema no card: 44px no celular; grade sem teto de 300px (uma coluna não estica).
+    expect(tableCard).toContain('className="min-h-11 md:min-h-6"');
+    const catalogo = source('./CatalogoPage.tsx');
+    expect(catalogo).toContain('minmax(min(270px,100%),1fr)');
+    expect(catalogo).not.toContain('max-w-[300px]');
     expect(linksCss.match(/\.link-item-url\s*\{[^}]*\}/s)?.[0]).toContain('min-height: 24px');
   });
 

@@ -36,6 +36,8 @@
     "smoke:visibility-mirror": "node scripts/ci/check_table_visibility_mirror.mjs",
     "smoke:jsonld-price-source": "node scripts/ci/check_jsonld_price_source.mjs",
     "smoke:post-canonical": "node scripts/ci/check_post_canonical.mjs",
+    "skills:verificar": "node scripts/skills-lock.mjs verificar",
+    "skills:atualizar": "node scripts/skills-lock.mjs atualizar",
     "prepare": "node scripts/git-hooks/install-hooks.mjs || true"
   },
   "devDependencies": {

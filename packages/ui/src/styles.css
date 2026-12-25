@@ -714,6 +714,42 @@
   padding-top: 8px;
 }
 
+/* Ação de texto no rodapé do painel (`menuExtraItems`, spec 108 §5). Não reusa
+   `.artificio-header-action`: aquela é botão de ícone de 40px, redondo. Alvo de 44px. */
+.artificio-mobile-nav-action {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--artificio-ink);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 14px;
+  font-weight: var(--weight-medium);
+  min-height: 44px;
+  padding: 10px 12px;
+}
+
+.artificio-mobile-nav-action:hover {
+  background: rgba(2, 7, 64, 0.06);
+}
+
+.artificio-mobile-nav-action:focus-visible {
+  outline: 3px solid var(--artificio-focus);
+  outline-offset: 2px;
+}
+
+:root[data-theme="dark"] .artificio-header:not([data-variant="light"]) .artificio-mobile-nav-action,
+.artificio-header[data-variant="dark"] .artificio-mobile-nav-action {
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] .artificio-header:not([data-variant="light"]) .artificio-mobile-nav-action:hover,
+.artificio-header[data-variant="dark"] .artificio-mobile-nav-action:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
 .artificio-brand {
   align-items: center;
   display: inline-flex;

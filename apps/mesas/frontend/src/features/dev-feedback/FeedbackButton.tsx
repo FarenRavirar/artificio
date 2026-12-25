@@ -1,30 +1,29 @@
-import { useState } from 'react';
 import { useLocation } from 'react-router';
-import { FeedbackModal } from './FeedbackModal';
+import { isFeedbackHiddenPath } from './feedbackVisibility';
 
-const HIDDEN_PATHS = ['/login'];
+interface FeedbackButtonProps {
+  onOpen: () => void;
+}
 
-export const FeedbackButton = () => {
+/* Flutuante só acima de 860px, que é o breakpoint do menu do Header (spec 108 §5). Abaixo
+   disso a ação está no painel do menu. `sm:` continua dando o rótulo no desktop pequeno. */
+export const FeedbackButton = ({ onOpen }: FeedbackButtonProps) => {
   const location = useLocation();
-  const [open, setOpen] = useState(false);
 
-  if (HIDDEN_PATHS.includes(location.pathname)) {
+  if (isFeedbackHiddenPath(location.pathname)) {
     return null;
   }
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label="Reportar problema ou sugerir melhoria"
-        title="Reportar problema ou sugerir melhoria"
-        className="fixed bottom-5 right-5 z-[900] flex items-center gap-2 rounded-full bg-artificio-orange px-4 py-3 text-sm font-semibold text-[#020740] shadow-lg transition-all hover:bg-artificio-orange-hover hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#1B2A4A]"
-      >
-        <span aria-hidden="true">💬</span>
-        <span className="hidden sm:inline">Reportar / Sugerir</span>
-      </button>
-      {open && <FeedbackModal onClose={() => setOpen(false)} />}
-    </>
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label="Reportar problema ou sugerir melhoria"
+      title="Reportar problema ou sugerir melhoria"
+      className="fixed bottom-4 right-4 z-[900] hidden [@media(width>860px)]:flex h-10 w-10 items-center justify-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface-strong)] text-xs font-semibold text-[var(--fg)] shadow-md transition-colors hover:bg-[var(--surface-subtle)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--artificio-focus)] sm:h-auto sm:w-auto sm:px-3 sm:py-2"
+    >
+      <span aria-hidden="true">💬</span>
+      <span className="hidden sm:inline">Reportar / Sugerir</span>
+    </button>
   );
 };
