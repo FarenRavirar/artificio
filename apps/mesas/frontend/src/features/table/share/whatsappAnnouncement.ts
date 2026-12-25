@@ -1,5 +1,6 @@
 import type { TableDetail, TableSchedule, ScheduleDefinitionStatus } from '../../../types/tables';
 import { authGet } from '../../../services/apiClient';
+import { formatPriceBR, packageSavingsPercent, priceFrequencyLabel, toPriceNumber } from '../../../utils/formatPrice';
 
 export type WhatsAppAnnouncementOptions = {
   publicOrigin?: string;
@@ -302,33 +303,39 @@ function buildPublicTableUrl(table: TableDetail, publicOrigin?: string): string 
  * principal dentro do limite de complexidade cognitiva (achado SonarQube) sem
  * mudar o texto gerado — os testes do anúncio seguem como contrato.
  */
+// Pacote mensal: linha guardada por price_type para nunca vazar preço mensal em
+// mesa gratuita. Igual ao avulso não se anuncia.
+function packageLine(price: number | undefined, monthly: number | undefined): string {
+  if (monthly === undefined || monthly === price) return '';
+  const savings = price === undefined ? null : packageSavingsPercent(price, monthly);
+  const discount = savings !== null && savings > 0 ? ` (economize ~${savings}%)` : '';
+  return `Pacote mensal: R$ ${formatPriceBR(monthly)} / sessão${discount}`;
+}
+
 function buildPriceBlock(table: TableDetail): string {
   // Doações são exclusivas de mesa gratuita (regra de schema no backend); o
   // anúncio guarda por price_type para nunca vazar linha de doação em mesa paga.
+  const donationValue = toPriceNumber(table.suggested_donation_value);
   const donations = table.price_type === 'gratuita' && table.accepts_donations === true
     ? joinNonEmpty([
         'Aceita doações',
-        table.suggested_donation_value == null ? '' : `Valor sugerido: R$ ${table.suggested_donation_value}/sessão`,
+        donationValue === undefined ? '' : `Valor sugerido: R$ ${formatPriceBR(donationValue)}/sessão`,
       ], '\n')
     : '';
 
+  // Valor avulso e pacote só em mesa paga: mesa gratuita com preço residual de
+  // dado legado inconsistente não pode anunciar preço (achado Codex PR #283,
+  // segunda rodada; invariante do pricingConsistencySchema no backend).
+  const isPaid = table.price_type === 'paga';
+  const price = isPaid ? toPriceNumber(table.price_value) : undefined;
+  const monthly = isPaid ? toPriceNumber(table.price_value_monthly) : undefined;
+  const frequency = isPaid ? priceFrequencyLabel(table.price_frequency) : null;
+
   return joinNonEmpty([
     table.billing_text,
-    // Valor avulso só em mesa paga: mesmo guard do pacote mensal abaixo —
-    // mesa gratuita com price_value residual de dado legado inconsistente não
-    // pode anunciar preço (achado Codex PR #283, segunda rodada; invariante
-    // do pricingConsistencySchema no backend).
-    (table.price_type !== 'paga' || table.price_value == null)
-      ? ''
-      : `Valor: R$ ${table.price_value}`,
-    // Pacote mensal só em mesa paga: linha guardada por price_type para nunca
-    // vazar preço mensal em mesa gratuita, mesmo que a linha salva carregue
-    // price_value_monthly residual de dado legado inconsistente (achado Codex
-    // PR #283 — mesmo invariante do pricingConsistencySchema no backend).
-    (table.price_type !== 'paga' || table.price_value_monthly == null)
-      ? ''
-      : `Pacote mensal: R$ ${table.price_value_monthly}/sessão`,
-    table.price_frequency ? `Frequência: ${table.price_frequency}` : '',
+    price === undefined ? '' : `Valor: R$ ${formatPriceBR(price)} / sessão`,
+    packageLine(price, monthly),
+    frequency ? `Cobrança: ${frequency}` : '',
     table.session_zero_free ? 'Sessão zero gratuita' : '',
     donations,
   ], '\n');

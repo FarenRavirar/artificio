@@ -307,7 +307,39 @@ describe('buildWhatsAppTableAnnouncement', () => {
 
   it('inclui linha do pacote mensal quando price_value_monthly está presente', () => {
     const text = buildWhatsAppTableAnnouncement(makeTable({ price_value_monthly: 40 }));
-    expect(text).toContain('Pacote mensal: R$ 40/sessão');
+    expect(text).toContain('Pacote mensal: R$ 40 / sessão');
+  });
+
+  it('formata avulso e pacote com vírgula e centavos, aceitando preço texto vindo da API', () => {
+    const text = buildWhatsAppTableAnnouncement(makeTable({
+      price_value: '12.50' as unknown as number,
+      price_value_monthly: '10' as unknown as number,
+    }));
+    expect(text).toContain('Valor: R$ 12,50 / sessão');
+    expect(text).toContain('Pacote mensal: R$ 10 / sessão (economize ~20%)');
+  });
+
+  it('traduz a periodicidade para "Cobrança" e não anuncia "Frequência" nem enum cru', () => {
+    const mensal = buildWhatsAppTableAnnouncement(makeTable({ price_frequency: 'mes' }));
+    expect(mensal).toContain('Cobrança: mensal');
+    expect(mensal).not.toContain('Frequência');
+    expect(mensal).not.toContain('Cobrança: mes');
+  });
+
+  it('não anuncia cobrança em mesa gratuita com periodicidade residual', () => {
+    const text = buildWhatsAppTableAnnouncement(makeTable({
+      price_type: 'gratuita',
+      price_value: null,
+      price_value_monthly: null,
+      price_frequency: 'sessao',
+    }));
+    expect(text).not.toContain('Cobrança:');
+  });
+
+  it('não anuncia pacote mensal quando é igual ao avulso', () => {
+    const text = buildWhatsAppTableAnnouncement(makeTable({ price_value: 50, price_value_monthly: 50 }));
+    expect(text).not.toContain('Pacote mensal');
+    expect(text).toContain('Valor: R$ 50 / sessão');
   });
 
   it('não menciona pacote mensal quando price_value_monthly está ausente', () => {

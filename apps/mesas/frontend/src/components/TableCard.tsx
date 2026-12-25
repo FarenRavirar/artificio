@@ -10,6 +10,7 @@ import { CertificationBadges } from './CertificationBadges';
 import { tableImageAttrs, uploadImageAttrs } from '../utils/tableImage';
 import { isUsableImageSrc } from '../utils/imageSource';
 import { ageRatingLabel, isRestrictedAgeRating } from '../utils/ageRating';
+import { formatPriceBR, toPriceNumber } from '../utils/formatPrice';
 import { GmReviewSummary } from '@artificio/ui';
 
 /**
@@ -154,23 +155,13 @@ function TableCardMasterRow({ table }: { table: TableCard }) {
   );
 }
 
-// Preço no padrão brasileiro (spec 108 §3): "R$ 12,50/sessão"; inteiro sai sem centavos.
-function formatPriceBR(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace('.', ',');
-}
-
-// price_value não numérico (ex.: texto) vira null: sem preço, em vez de "R$ NaN".
-function parsePriceValue(raw: unknown): number | null {
-  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
-  return Number.isFinite(n) ? n : null;
-}
-
 // Preço em destaque (T3.3) — extraído pra reduzir complexidade da função principal
 function TableCardPrice({ table }: { table: TableCard }) {
   if (table.price_type === 'gratuita') {
     return <span className="shrink-0 text-[length:var(--text-section)] font-[var(--weight-strong)] text-green-400">Gratuito</span>;
   }
-  const price = parsePriceValue(table.price_value);
+  // price_value não numérico (ex.: texto) vira undefined: sem preço, em vez de "R$ NaN".
+  const price = toPriceNumber(table.price_value);
   if (price) {
     return (
       <span className="shrink-0 whitespace-nowrap text-[length:var(--text-section)] font-[var(--weight-strong)] text-yellow-400">

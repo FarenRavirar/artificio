@@ -127,7 +127,7 @@ export interface TableEditorState {
   priceValueMonthly: string;
   /**
    * Periodicidade da cobrança (`'sessao' | 'mes' | 'campanha'`), exibida no
-   * público ao lado do preço. Só existe em mesa paga — string vazia quando
+   * público como linha "Cobrança". Só existe em mesa paga — string vazia quando
    * gratuita, que o payload traduz para `null` (T7.2b2).
    */
   priceFrequency: PriceFrequency | '';

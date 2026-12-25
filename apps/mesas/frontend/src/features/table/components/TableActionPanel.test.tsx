@@ -127,13 +127,23 @@ describe('TableActionPanel — PricePanel com pacote mensal', () => {
     expect(screen.queryByText('R$ 15', { exact: false })).toBeNull();
   });
 
-  it('não mostra economia quando mensal >= avulso, mas mostra o valor mensal', () => {
+  it('não mostra pacote nem economia quando mensal é igual ao avulso', () => {
     render(
       <TableActionPanel
         vm={makeVm({ visibility: showPrice, price: 40, priceFrequency: 'sessao', priceMonthly: 40 })}
       />,
     );
-    expect(screen.getByText('Pacote mensal:', { exact: false })).toBeTruthy();
+    expect(screen.queryByText('Pacote mensal:', { exact: false })).toBeNull();
+    expect(screen.queryByText(/economize ~/)).toBeNull();
+  });
+
+  it('mostra pacote quando mensal é maior que o avulso, sem economia', () => {
+    render(
+      <TableActionPanel
+        vm={makeVm({ visibility: showPrice, price: 40, priceFrequency: 'sessao', priceMonthly: 45 })}
+      />,
+    );
+    expect(screen.getByText('Pacote mensal:', { exact: false }).textContent).toContain('R$ 45 / sessão');
     expect(screen.queryByText(/economize ~/)).toBeNull();
   });
 
@@ -145,6 +155,35 @@ describe('TableActionPanel — PricePanel com pacote mensal', () => {
     );
     expect(screen.queryByText('Pacote mensal:', { exact: false })).toBeNull();
     expect(screen.getByText('R$ 55', { exact: false })).toBeTruthy();
+  });
+
+  it('avulso com centavos sai com vírgula e "/ sessão", sem enum cru', () => {
+    const { container } = render(
+      <TableActionPanel vm={makeVm({ visibility: showPrice, price: 12.5, priceFrequency: 'mes', priceMonthly: undefined })} />,
+    );
+    expect(container.textContent).toContain('R$ 12,50 / sessão');
+    expect(container.textContent).not.toContain('/ mes');
+    expect(container.textContent).toContain('Cobrança: mensal');
+  });
+
+  it('pacote com centavos sai com vírgula, e a economia continua derivada', () => {
+    const { container } = render(
+      <TableActionPanel vm={makeVm({ visibility: showPrice, price: 50, priceFrequency: 'sessao', priceMonthly: 40.5 })} />,
+    );
+    expect(container.textContent).toContain('Pacote mensal: R$ 40,50 / sessão');
+    expect(screen.getByText('economize ~19%')).toBeTruthy();
+  });
+
+  it('Cobrança traduz cada periodicidade e some para valor desconhecido', () => {
+    const { container, unmount } = render(
+      <TableActionPanel vm={makeVm({ visibility: showPrice, price: 30, priceFrequency: 'campanha' })} />,
+    );
+    expect(container.textContent).toContain('Cobrança: por campanha');
+    unmount();
+    const other = render(
+      <TableActionPanel vm={makeVm({ visibility: showPrice, price: 30, priceFrequency: 'trimestral' })} />,
+    );
+    expect(other.container.textContent).not.toContain('Cobrança:');
   });
 });
 

@@ -12,6 +12,8 @@ import {
   toProfileContactMethods,
 } from '../utils/editorMapping';
 import type { EditorPayload, GmProfileSnapshot } from '../utils/editorMapping';
+import { applyPriceEdit, createPriceFollow } from '../utils/priceFollow';
+import type { PriceField, PriceFollowState } from '../utils/priceFollow';
 import type { ParserSignals } from '../utils/parserSignals';
 import { useAutosave } from '../../create-table/hooks/useAutosave';
 import { draftStorage } from '../../create-table/utils/draftStorage';
@@ -373,6 +375,11 @@ export interface TableEditorApi {
   state: TableEditorState;
   /** Atualiza um campo (marca dirty e limpa o erro do campo editado). */
   patch: (partial: Partial<TableEditorState>) => void;
+  /**
+   * Digitação em "valor por sessão avulsa" ou "pacote mensal": copia para o outro campo
+   * enquanto ele ainda acompanha (utils/priceFollow.ts). Use no onChange, não no mount.
+   */
+  editPriceField: (field: PriceField, value: string) => void;
   /** Substitui o estado inteiro (rascunho restaurado, prévia do parser). */
   replaceState: (next: TableEditorState) => void;
   /**
@@ -729,8 +736,14 @@ export function useTableEditor({ initialData, onPublished }: TableEditorOptions)
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [isDirty]);
 
+  // Espelho avulso ↔ pacote mensal (utils/priceFollow.ts). Fica aqui e não em ValuesPart:
+  // a parte desmonta ao trocar de aba, e o estado de acompanhamento precisa sobreviver.
+  const priceFollowRef = useRef<PriceFollowState>(createPriceFollow());
+
   const patch = useCallback((partial: Partial<TableEditorState>) => {
     setIsDirty(true);
+    // Trocar cobrança (gratuita↔paga) limpa os preços: o acompanhamento anterior não vale mais.
+    if ('priceType' in partial) priceFollowRef.current = createPriceFollow();
     setState((prev) => ({ ...prev, ...partial }));
     // Campo editado limpa o próprio erro (validação é no blur/publicar,
     // nunca a cada tecla — erro velho não deve ficar pairando).
@@ -761,6 +774,21 @@ export function useTableEditor({ initialData, onPublished }: TableEditorOptions)
     setPublishError(null);
   }, []);
 
+  // Digitação em um dos dois valores de preço: copia para o outro quando ele ainda acompanha (utils/priceFollow.ts).
+  const editPriceField = useCallback(
+    (field: PriceField, value: string) => {
+      const result = applyPriceEdit(
+        priceFollowRef.current,
+        { priceValue: state.priceValue, priceValueMonthly: state.priceValueMonthly },
+        field,
+        value,
+      );
+      priceFollowRef.current = result.follow;
+      patch(result.values);
+    },
+    [state.priceValue, state.priceValueMonthly, patch],
+  );
+
   const replaceState = useCallback((next: TableEditorState) => {
     // T4.0i: aplicar a prévia do parser fecha o loop de uso do parser (R8,
     // spec 079). A restauração de rascunho chama replaceState com parseCaseId
@@ -769,6 +797,11 @@ export function useTableEditor({ initialData, onPublished }: TableEditorOptions)
       trackEvent('editor_parser_use', { parse_case_id: next.parseCaseId });
     }
     setState(next);
+    // Preço trocado por rascunho ou prévia: o acompanhamento anterior não vale mais.
+    // Sem mudança de preço (prévia que não traz preço), o espelho continua valendo.
+    if (next.priceValue !== state.priceValue || next.priceValueMonthly !== state.priceValueMonthly) {
+      priceFollowRef.current = createPriceFollow();
+    }
     setErrors({});
     setRevealedPending(false);
     setPublishError(null);
@@ -778,7 +811,7 @@ export function useTableEditor({ initialData, onPublished }: TableEditorOptions)
     // que re-aplica as marcas logo depois.
     setParserFilledFields(new Set());
     setParserSignals(null);
-  }, []);
+  }, [state.priceValue, state.priceValueMonthly]);
 
   const applyParserPreview = useCallback(
     (
@@ -787,6 +820,12 @@ export function useTableEditor({ initialData, onPublished }: TableEditorOptions)
       signals: ParserSignals | null,
     ) => {
       replaceState(next);
+      // Preço que o anúncio trouxe é dado, não espelho: sai do acompanhamento mesmo com valor igual ao espelhado.
+      const follow = priceFollowRef.current;
+      priceFollowRef.current = {
+        priceValue: extractedFields.includes('priceValue') ? 'person' : follow.priceValue,
+        priceValueMonthly: extractedFields.includes('priceValueMonthly') ? 'person' : follow.priceValueMonthly,
+      };
       setParserFilledFields(new Set(extractedFields as string[]));
       setParserSignals(signals);
     },
@@ -1264,6 +1303,7 @@ export function useTableEditor({ initialData, onPublished }: TableEditorOptions)
   return {
     state,
     patch,
+    editPriceField,
     replaceState,
     applyParserPreview,
     parserFilledFields,

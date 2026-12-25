@@ -11,6 +11,7 @@ import { isTableAnnounceable } from '../share/whatsappAnnouncement';
 import { useTracking } from '../../../hooks/useTracking';
 import { authDelete } from '../../../services/apiClient';
 import { ageRatingLabel } from '../../../utils/ageRating';
+import { formatPriceBR, packageSavingsPercent, priceFrequencyLabel } from '../../../utils/formatPrice';
 
 interface TableActionPanelProps {
   readonly vm: TableViewModel;
@@ -35,7 +36,6 @@ function PricePanel({ vm, className = '' }: { readonly vm: PanelVm; readonly cla
   // (showPrice = !!price_value, que é null em mesa gratuita). priceType ausente
   // = ViewModel antigo construído sem o campo → comportamento anterior.
   if (vm.priceType === 'gratuita') {
-    const hasSuggested = typeof vm.suggestedDonationValue === 'number';
 
     return (
       <div className={`p-4 rounded-xl bg-[var(--surface-subtle)] border border-[var(--state-success-line)] ${className}`.trim()}>
@@ -52,8 +52,8 @@ function PricePanel({ vm, className = '' }: { readonly vm: PanelVm; readonly cla
           <>
             <p className="text-sm text-[var(--fg)] mt-2">
               💝 Aceita doações
-              {hasSuggested && (
-                <span className="text-[var(--fg-muted)]"> · Valor sugerido: R$ {vm.suggestedDonationValue} / sessão</span>
+              {typeof vm.suggestedDonationValue === 'number' && (
+                <span className="text-[var(--fg-muted)]"> · Valor sugerido: R$ {formatPriceBR(vm.suggestedDonationValue)} / sessão</span>
               )}
             </p>
             <p className="text-xs text-[var(--fg-muted)] mt-1">
@@ -68,12 +68,10 @@ function PricePanel({ vm, className = '' }: { readonly vm: PanelVm; readonly cla
   if (!vm.visibility.showPrice || vm.price === undefined) return null;
 
   const monthly = vm.priceMonthly;
-  const hasMonthly = typeof monthly === 'number' && monthly >= 0;
-  // Economia é derivada só na exibição, nunca armazenada (decisão de produto):
-  // só quando o mensal é estritamente mais barato que o avulso.
-  const savingsPercent = hasMonthly && monthly < vm.price
-    ? Math.round((1 - monthly / vm.price) * 100)
-    : null;
+  // Pacote só aparece quando difere do avulso (decisão do mantenedor): igual não acrescenta nada.
+  const hasMonthly = typeof monthly === 'number' && monthly >= 0 && monthly !== vm.price;
+  const savingsPercent = hasMonthly ? packageSavingsPercent(vm.price, monthly) : null;
+  const frequency = priceFrequencyLabel(vm.priceFrequency);
 
   return (
     <div className={`p-4 rounded-xl bg-[var(--surface-subtle)] border border-[var(--state-warning-line)] ${className}`.trim()}>
@@ -85,14 +83,14 @@ function PricePanel({ vm, className = '' }: { readonly vm: PanelVm; readonly cla
         </span>
       </div>
       <p className="text-2xl font-bold text-[var(--state-warning-fg)] mt-1">
-        R$ {vm.price}
-        {vm.priceFrequency && (
-          <span className="text-sm text-[var(--fg-muted)] font-normal ml-1">/ {vm.priceFrequency}</span>
-        )}
+        R$ {formatPriceBR(vm.price)} <span className="text-sm text-[var(--fg-muted)] font-normal">/ sessão</span>
       </p>
+      {frequency && (
+        <p className="text-sm text-[var(--fg-muted)] mt-1">Cobrança: {frequency}</p>
+      )}
       {hasMonthly && (
         <p className="text-sm text-[var(--fg-muted)] mt-1">
-          Pacote mensal: <span className="text-[var(--fg)] font-medium">R$ {monthly}</span>
+          Pacote mensal: <span className="text-[var(--fg)] font-medium">R$ {formatPriceBR(monthly)}</span>
           <span className="text-[var(--fg-muted)]"> / sessão</span>
           {savingsPercent !== null && savingsPercent > 0 && (
             <span className="text-green-400 ml-2">economize ~{savingsPercent}%</span>
