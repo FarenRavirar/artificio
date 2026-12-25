@@ -20,7 +20,7 @@ type ValuesPartProps = Readonly<{
 }>;
 
 export function ValuesPart({ api }: ValuesPartProps) {
-  const { state, patch, errors, validateFieldOnBlur, parserFilledFields } = api;
+  const { state, patch, editPriceField, errors, validateFieldOnBlur, parserFilledFields } = api;
 
   const isPaid = normalizePriceType(state.priceType) === 'paga';
 
@@ -81,7 +81,7 @@ export function ValuesPart({ api }: ValuesPartProps) {
               state={state}
               parserMarked={parserFilledFields.has('priceValue')}
               label="Valor por sessão avulsa (R$)"
-              hint="Obrigatório para mesa paga."
+              hint="Obrigatório para mesa paga. Enquanto o pacote mensal não for editado à mão, recebe o mesmo valor."
               error={errors.priceValue}
             >
               <TextInput
@@ -90,7 +90,7 @@ export function ValuesPart({ api }: ValuesPartProps) {
                 min={0}
                 step="0.01"
                 value={state.priceValue}
-                onChange={(e) => patch({ priceValue: e.target.value })}
+                onChange={(e) => editPriceField('priceValue', e.target.value)}
                 onBlur={() => validateFieldOnBlur('priceValue')}
                 invalid={!!errors.priceValue}
                 placeholder="Ex: 25.00"
@@ -103,7 +103,7 @@ export function ValuesPart({ api }: ValuesPartProps) {
               state={state}
               parserMarked={parserFilledFields.has('priceValueMonthly')}
               label="Valor por sessão no pacote mensal (R$)"
-              hint="Opcional — valor individual por sessão para quem fecha o pacote mensal."
+              hint="Opcional — valor individual por sessão para quem fecha o pacote mensal. Menor que o avulso vira desconto."
             >
               <TextInput
                 id="priceValueMonthly"
@@ -111,7 +111,7 @@ export function ValuesPart({ api }: ValuesPartProps) {
                 min={0}
                 step="0.01"
                 value={state.priceValueMonthly}
-                onChange={(e) => patch({ priceValueMonthly: e.target.value })}
+                onChange={(e) => editPriceField('priceValueMonthly', e.target.value)}
                 placeholder="Ex: 40.00"
                 className="!w-[120px]"
               />
@@ -120,7 +120,7 @@ export function ValuesPart({ api }: ValuesPartProps) {
 
           <div className="flex flex-wrap gap-3.5 items-start">
             {/* T7.2b2 (spec 096): a coluna `price_frequency` já era exibida no
-                público ("/ sessão" ao lado do preço, TableActionPanel.tsx) e
+                público (linha "Cobrança" em TableActionPanel.tsx) e
                 gravada pelo parser, mas o editor não a coletava — o mestre não
                 tinha como dizer se o valor era por sessão, por mês ou pela
                 campanha inteira. */}
@@ -129,7 +129,7 @@ export function ValuesPart({ api }: ValuesPartProps) {
               state={state}
               parserMarked={parserFilledFields.has('priceFrequency')}
               label="Periodicidade da cobrança"
-              hint="Como o valor é cobrado. Aparece ao lado do preço na página da mesa."
+              hint="Como o valor é cobrado. Aparece como linha “Cobrança” na página da mesa."
             >
               <Select
                 id="priceFrequency"

@@ -82,6 +82,7 @@ function makeApi(modality: 'online' | 'presencial' | 'hibrida'): TableEditorApi 
   return {
     state: { ...createDefaultEditorState(), modality },
     patch: vi.fn(),
+    editPriceField: vi.fn(),
     replaceState: vi.fn(),
     applyParserPreview: vi.fn(),
     parserFilledFields: new Set<string>(),

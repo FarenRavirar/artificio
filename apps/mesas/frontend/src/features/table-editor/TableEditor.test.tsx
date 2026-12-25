@@ -80,6 +80,7 @@ function makeApi(overrides: Partial<TableEditorApi> = {}): TableEditorApi {
   return {
     state: createDefaultEditorState(),
     patch: vi.fn(),
+    editPriceField: vi.fn(),
     replaceState: vi.fn(),
     applyParserPreview: vi.fn(),
     parserFilledFields: new Set<string>(),

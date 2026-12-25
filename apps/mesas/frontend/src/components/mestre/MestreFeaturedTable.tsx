@@ -8,6 +8,7 @@ import { markdownToPlainText } from '@artificio/content-editor/sanitize';
 import { CertificationBadges } from '../CertificationBadges';
 import { getSlotsVisualState } from '../../utils/slots';
 import { applyTableImageFallback, tableImageAttrs } from '../../utils/tableImage';
+import { formatPriceBR, toPriceNumber } from '../../utils/formatPrice';
 
 /**
  * A capa ocupa METADE do card, não a largura do container.
@@ -49,6 +50,7 @@ export function MestreFeaturedTable({ table }: Props) {
   const features = Array.isArray(rawFeatures)
     ? rawFeatures.filter((feature): feature is string => typeof feature === 'string')
     : [];
+  const price = toPriceNumber(table.price_value);
 
   return (
     <article className="mestre-featured-table">
@@ -178,9 +180,9 @@ export function MestreFeaturedTable({ table }: Props) {
               <span className="mestre-featured-table-price mestre-featured-table-price--free">
                 Gratuito
               </span>
-            ) : table.price_value ? (
+            ) : price ? (
               <span className="mestre-featured-table-price">
-                R$ {table.price_value}
+                R$ {formatPriceBR(price)}
                 <span className="mestre-featured-table-price-suffix"> / sessão</span>
               </span>
             ) : null}
