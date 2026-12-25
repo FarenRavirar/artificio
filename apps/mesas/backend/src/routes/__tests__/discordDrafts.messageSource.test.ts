@@ -4,27 +4,34 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import adminDiscordSyncRoutes from '../adminDiscordSync.js';
 import { db } from '../../db/index.js';
 
-// Chain de Kysely fake: métodos devolvem o próprio builder; execute devolve `result`.
-function chain(result: unknown) {
+// Chain de Kysely fake: métodos devolvem o próprio builder; execute* devolvem `result` / `first`.
+function chain(result: unknown, first?: unknown) {
   const builder: Record<string, unknown> = {};
   for (const method of ['selectFrom', 'selectAll', 'select', 'where', 'orderBy', 'limit', 'offset']) {
     builder[method] = vi.fn(() => builder);
   }
   builder.execute = vi.fn(async () => result);
+  builder.executeTakeFirst = vi.fn(async () => first);
   return builder;
 }
 
-vi.mock('../../db/index.js', () => ({
-  db: { selectFrom: vi.fn(), updateTable: vi.fn(), insertInto: vi.fn(), transaction: vi.fn() },
-}));
+// O 1º argumento de select que é função é a subquery de message_source_kind.
+function subqueryFactoryOf(builder: Record<string, unknown>) {
+  const selectCalls = vi.mocked(builder.select as ReturnType<typeof vi.fn>).mock.calls;
+  return selectCalls.find(([arg]) => typeof arg === 'function')?.[0] as ((eb: unknown) => unknown) | undefined;
+}
 
-vi.mock('../../middleware/auth.js', () => ({
-  authMiddleware: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
-  requireAdmin: (req: express.Request, _res: express.Response, next: express.NextFunction) => {
-    req.user = { userId: 'admin-test', role: 'admin', name: 'Admin Teste' };
-    next();
-  },
-}));
+// Roda a subquery contra um eb fake e devolve o que ela produziu.
+function runSubquery(factory: (eb: unknown) => unknown) {
+  const sub = chain(null);
+  sub.whereRef = vi.fn(() => sub);
+  sub.as = vi.fn(() => 'subquery-alias');
+  const eb = { selectFrom: vi.fn(() => sub) };
+  return { out: factory(eb), eb, sub };
+}
+
+vi.mock('../../db/index.js', async () => (await import('../../testHelpers/adminDiscordRouteFakes.js')).dbFake);
+vi.mock('../../middleware/auth.js', async () => (await import('../../testHelpers/adminDiscordRouteFakes.js')).authFake);
 
 const app = express();
 app.use(express.json());
@@ -52,16 +59,10 @@ describe('GET /api/v1/admin/discord/drafts expõe message_source_kind', () => {
 
     await request(app).get('/api/v1/admin/discord/drafts?origin=all');
 
-    // O 2º select recebe a função que monta a subquery.
-    const selectCalls = vi.mocked(builder.select as ReturnType<typeof vi.fn>).mock.calls;
-    const subqueryFactory = selectCalls.find(([arg]) => typeof arg === 'function')?.[0] as (eb: unknown) => unknown;
-    expect(subqueryFactory).toBeDefined();
+    const factory = subqueryFactoryOf(builder);
+    expect(factory).toBeDefined();
 
-    const sub = chain(null);
-    sub.whereRef = vi.fn(() => sub);
-    sub.as = vi.fn(() => 'subquery-alias');
-    const eb = { selectFrom: vi.fn(() => sub) };
-    const out = subqueryFactory(eb);
+    const { out, eb, sub } = runSubquery(factory as (eb: unknown) => unknown);
 
     expect(eb.selectFrom).toHaveBeenCalledWith('discord_import_messages');
     expect(sub.select).toHaveBeenCalledWith('discord_import_messages.source_kind');
@@ -72,5 +73,33 @@ describe('GET /api/v1/admin/discord/drafts expõe message_source_kind', () => {
     );
     expect(sub.as).toHaveBeenCalledWith('message_source_kind');
     expect(out).toBe('subquery-alias');
+  });
+});
+
+describe('GET /api/v1/admin/discord/drafts/:id expõe message_source_kind', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('detalhe do rascunho colado inclui a mesma subquery de origem (senão o selo volta a Bot)', async () => {
+    const draft = { id: 'draft-1', discord_message_id: null, import_message_id: null };
+    const builder = chain(null, draft);
+    vi.mocked(db.selectFrom).mockReturnValue(builder as never);
+
+    const res = await request(app).get('/api/v1/admin/discord/drafts/draft-1');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ ...draft, content_raw: null });
+    const factory = subqueryFactoryOf(builder);
+    expect(factory).toBeDefined();
+    expect(runSubquery(factory as (eb: unknown) => unknown).out).toBe('subquery-alias');
+  });
+
+  it('rascunho inexistente responde 404', async () => {
+    vi.mocked(db.selectFrom).mockReturnValue(chain(null, undefined) as never);
+
+    const res = await request(app).get('/api/v1/admin/discord/drafts/draft-x');
+
+    expect(res.status).toBe(404);
   });
 });

@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import type { ExpressionBuilder } from 'kysely';
 import { z } from 'zod';
 import { db } from '../../db/index.js';
 import { requireAdmin } from '../../middleware/auth.js';
@@ -14,6 +15,7 @@ import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.j
 import { ensureDraftParseCase } from '../../discord/parseLearning.js';
 import { isCoverAssetInUse } from '../../discord/syncHelpers.js';
 import { textoColadoMessageIds } from '../../discord/textoColado.js';
+import type { Database } from '../../db/types.js';
 
 const router = Router();
 
@@ -44,6 +46,15 @@ async function loadDraftContentRaw(draft: { discord_message_id: string | null; i
   return null;
 }
 
+// Origem da mensagem (manual_paste = texto colado), na lista e no detalhe. Aditivo: o front usa para o selo de origem.
+function messageSourceKindSelect(eb: ExpressionBuilder<Database, 'discord_import_table_drafts'>) {
+  return eb
+    .selectFrom('discord_import_messages')
+    .select('discord_import_messages.source_kind')
+    .whereRef('discord_import_messages.id', '=', 'discord_import_table_drafts.discord_message_id')
+    .as('message_source_kind');
+}
+
 // Schemas compartilhados: patchDraftSchema via handlePatchDraft (REV-074)
 
 // ─── GET / ────────────────────────────────────────────────────────────────────
@@ -55,12 +66,7 @@ router.get('/', requireAdmin, async (req: Request, res: Response) => {
     let query = db
       .selectFrom('discord_import_table_drafts')
       .selectAll()
-      // Origem da mensagem (manual_paste = texto colado). Aditivo: o front usa para o selo de origem.
-      .select((eb) => eb
-        .selectFrom('discord_import_messages')
-        .select('discord_import_messages.source_kind')
-        .whereRef('discord_import_messages.id', '=', 'discord_import_table_drafts.discord_message_id')
-        .as('message_source_kind'))
+      .select(messageSourceKindSelect)
       .orderBy('created_at', 'desc')
       .limit(Math.min(Number(limit) || 50, 100))
       .offset(Number(offset) || 0);
@@ -100,6 +106,8 @@ router.get('/:id', requireAdmin, async (req: Request, res: Response) => {
     const draft = await db
       .selectFrom('discord_import_table_drafts')
       .selectAll()
+      // Sem a origem aqui, o refetch de rascunho colado cai no selo "Bot" (achado Codex na #395).
+      .select(messageSourceKindSelect)
       .where('id', '=', req.params.id)
       .executeTakeFirst();
     if (!draft) return res.status(404).json({ error: 'Draft não encontrado.' });
