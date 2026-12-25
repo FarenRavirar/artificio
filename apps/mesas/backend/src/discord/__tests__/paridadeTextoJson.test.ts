@@ -1,23 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
+// Mocks de catálogo/aliases/roles (sem banco) vêm do helper, antes dos imports reais.
+import '../../testHelpers/parserDiscordMocks.js';
 
 // Spec 108 §7.6.2: o mesmo anúncio, por texto colado e por JSON, produz os mesmos campos.
 // Escopo de servidor (guild/canal/mensagem) é o único que muda; aliases e roles vêm
-// vazios nos dois casos (mocks abaixo), então nada de escopo altera o parse aqui.
-
-vi.mock('../shared', () => ({
-  loadSystemsForParser: vi.fn().mockResolvedValue([]),
-  loadVttPlatformsForParser: vi.fn().mockResolvedValue([]),
-  loadCommunicationPlatformsForParser: vi.fn().mockResolvedValue([]),
-  loadScenariosForParser: vi.fn().mockResolvedValue([]),
-}));
-vi.mock('../learningRules', () => ({
-  loadActiveLabelAliases: vi.fn().mockResolvedValue({}),
-}));
-vi.mock('../roleMappings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../roleMappings.js')>()),
-  carregarMapeamentos: vi.fn().mockResolvedValue(new Map()),
-  registrarObservacoes: vi.fn().mockResolvedValue(undefined),
-}));
+// vazios nos dois casos (mocks do helper), então nada de escopo altera o parse aqui.
 
 import { parseDiscordRawMessage } from '../parseDiscordRawMessage.js';
 import { textToRawMessage } from '../../inbox/adapters/textToRawMessage.js';

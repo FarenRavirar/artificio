@@ -46,6 +46,9 @@ function splitBySeparators(rawText: string): string[] {
     rest = rest.slice((match.index ?? 0) + match[0].length);
   }
   parts.push(rest);
+  // Guarda de tipo antes do laço (barreira de js/loop-bound-injection: doc da query
+  // pede checar que o objeto é array). `parts` é sempre array aqui; não muda resultado.
+  if (!Array.isArray(parts)) return [];
 
   if (parts.length <= 1) return parts.map((s) => s.trim()).filter((s) => s.length >= MIN_SEGMENT_CHARS);
 

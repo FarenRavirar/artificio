@@ -1,23 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
+// Catálogos, aliases e roles (sem banco) vêm do helper, antes dos imports reais.
+// Preview não observa roles: o espião confere que registrarObservacoes não é chamado.
+import '../../testHelpers/parserDiscordMocks.js';
 
 vi.mock('../parseLearning', () => ({
   recordParseCase: vi.fn().mockResolvedValue('parse-case-fake-id'),
-}));
-
-// Catálogos e aliases vêm por loader (spec 108 R1): sem banco no teste.
-vi.mock('../shared', () => ({
-  loadSystemsForParser: vi.fn().mockResolvedValue([]),
-  loadVttPlatformsForParser: vi.fn().mockResolvedValue([]),
-  loadCommunicationPlatformsForParser: vi.fn().mockResolvedValue([]),
-  loadScenariosForParser: vi.fn().mockResolvedValue([]),
-}));
-vi.mock('../learningRules', () => ({
-  loadActiveLabelAliases: vi.fn().mockResolvedValue({}),
-}));
-// Preview não observa roles: o espião confere que registrarObservacoes não é chamado.
-vi.mock('../roleMappings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../roleMappings.js')>()),
-  registrarObservacoes: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { parseTextForPreview } from '../parseTextForPreview.js';

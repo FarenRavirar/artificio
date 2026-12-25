@@ -1,19 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-
-vi.mock('../shared', () => ({
-  loadSystemsForParser: vi.fn().mockResolvedValue([]),
-  loadVttPlatformsForParser: vi.fn().mockResolvedValue([]),
-  loadCommunicationPlatformsForParser: vi.fn().mockResolvedValue([]),
-  loadScenariosForParser: vi.fn().mockResolvedValue([]),
-}));
-vi.mock('../learningRules', () => ({
-  loadActiveLabelAliases: vi.fn().mockResolvedValue({}),
-}));
-vi.mock('../roleMappings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../roleMappings.js')>()),
-  carregarMapeamentos: vi.fn().mockResolvedValue(new Map()),
-  registrarObservacoes: vi.fn().mockResolvedValue(undefined),
-}));
+// Mocks de catálogo/aliases/roles (sem banco) vêm do helper, antes dos imports reais.
+import '../../testHelpers/parserDiscordMocks.js';
 
 import { parseDiscordRawMessage } from '../parseDiscordRawMessage.js';
 import { registrarObservacoes } from '../roleMappings.js';
