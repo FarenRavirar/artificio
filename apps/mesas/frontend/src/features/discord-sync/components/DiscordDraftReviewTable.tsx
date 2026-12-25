@@ -52,6 +52,8 @@ function readSourceKind(draft: DiscordDraft): string | null {
 
 function draftOrigin(draft: DiscordDraft): DraftOrigin {
   if (draft.import_message_id && !draft.discord_message_id) return 'text';
+  // Texto colado tem discord_message_id (fila discord_import_messages); a origem vem do backend.
+  if (draft.message_source_kind === 'manual_paste') return 'text';
   const sourceKind = readSourceKind(draft);
   if (sourceKind?.includes('chat_exporter')) return 'exporter';
   return 'bot';
@@ -87,6 +89,17 @@ function readDraftTable(draft: DiscordDraft): Record<string, unknown> {
 
 function readString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null;
+}
+
+// PATCH, reparse e sync devolvem o rascunho sem os campos só de leitura (content_raw, message_source_kind).
+// Sem preservá-los, o selo de origem volta para "Bot" e o preview perde o texto original.
+function mergeReadOnlyFields(updated: DiscordDraft, prev: DiscordDraft): DiscordDraft {
+  if (prev.id !== updated.id) return updated;
+  return {
+    ...updated,
+    content_raw: updated.content_raw !== undefined ? updated.content_raw : prev.content_raw,
+    message_source_kind: updated.message_source_kind !== undefined ? updated.message_source_kind : prev.message_source_kind,
+  };
 }
 
 export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsProp, syncReadyAction, showSyncReady = true, onBeforeSync, updateDraftsBatch, purgeRejectedDrafts, lockedStatus }: Props) {
@@ -343,8 +356,8 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
   // enquanto o update async ainda estava em voo. Updater funcional só aplica
   // se algum draft segue selecionado, preservando null.
   const handleDraftUpdate = useCallback((updated: DiscordDraft) => {
-    setDrafts(prev => prev.map(d => (d.id === updated.id ? updated : d)));
-    setSelectedDraft(prev => (prev ? updated : null));
+    setDrafts(prev => prev.map(d => (d.id === updated.id ? mergeReadOnlyFields(updated, d) : d)));
+    setSelectedDraft(prev => (prev ? mergeReadOnlyFields(updated, prev) : null));
     // Sync/reparse/edição do preview mudam o par de duplicatas: badge recarregado.
     void refreshDuplicateCounts();
   }, [refreshDuplicateCounts]);

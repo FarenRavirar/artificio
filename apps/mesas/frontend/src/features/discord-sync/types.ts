@@ -189,6 +189,8 @@ export interface DiscordDraft {
   updated_at: string;
   /** Fase I (spec 058): texto original da mensagem/anúncio, pro preview lado a lado no editor. */
   content_raw?: string | null;
+  /** Origem da mensagem na fila discord_import_messages ('manual_paste' = texto colado). Null se não houver. */
+  message_source_kind?: string | null;
 }
 
 export interface IngestResult {
