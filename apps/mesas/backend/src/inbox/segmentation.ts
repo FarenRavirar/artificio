@@ -13,6 +13,21 @@ const MIN_SEGMENT_CHARS = 10;
 // separador começa com um rótulo típico de início de anúncio novo.
 const NEW_ANNOUNCEMENT_START_RE = /^\s*(?:t[ií]tulo|mesa|sistema)\s*[:：]/i;
 
+// Template com bullet "» Título:"/"» Sistema:" (spec 108 §7.2). Um "▬▬▬" seguido
+// de "» Sistema:" é campo do MESMO anúncio ("» Título da mesa" → "▬▬▬" →
+// "» Sistema"), então o bullet só abre anúncio novo quando o acumulado já tem o
+// campo que ele repete: "» Título" pede título ou sistema no acumulado; "» Sistema"
+// pede sistema.
+const BULLET_FIELD_START_RE = /^\s*»\s*(t[ií]tulo(?:\s+da\s+mesa)?|sistema)\s*[:：]/i;
+const ACC_TITLE_OR_SYSTEM_RE = /(?:^|\n)\s*»?\s*(?:t[ií]tulo(?:\s+da\s+mesa)?|sistema)\s*[:：]/i;
+const ACC_SYSTEM_RE = /(?:^|\n)\s*»?\s*sistema\s*[:：]/i;
+
+function bulletStartsNew(part: string, accumulated: string): boolean {
+  const match = part.match(BULLET_FIELD_START_RE);
+  if (!match) return false;
+  return match[1].toLowerCase().startsWith('sistema') ? ACC_SYSTEM_RE.test(accumulated) : ACC_TITLE_OR_SYSTEM_RE.test(accumulated);
+}
+
 // Captura o tipo de separador em cada split point (grupo 1 = "-=*", grupo 2 =
 // "▬") pra decidir o merge por tipo — achado de review (Codex, PR #172): um
 // regex único sem essa distinção tratava "---"/"==="/"***" com a mesma guarda
@@ -41,7 +56,11 @@ function splitBySeparators(rawText: string): string[] {
   const merged: string[] = [parts[0]];
   for (let i = 1; i < parts.length; i++) {
     const isDashSeparator = separatorTypes[i - 1] === 'dash';
-    if (isDashSeparator || NEW_ANNOUNCEMENT_START_RE.test(parts[i])) {
+    const accumulated = merged[merged.length - 1];
+    const startsNew = BULLET_FIELD_START_RE.test(parts[i])
+      ? bulletStartsNew(parts[i], accumulated)
+      : NEW_ANNOUNCEMENT_START_RE.test(parts[i]);
+    if (isDashSeparator || startsNew) {
       merged.push(parts[i]);
     } else {
       merged[merged.length - 1] = `${merged[merged.length - 1]}\n${parts[i]}`;
@@ -53,9 +72,19 @@ function splitBySeparators(rawText: string): string[] {
 function splitByHeaders(rawText: string): string[] {
   // Somente marcadores que indicam com seguranca o inicio de outro anuncio.
   // Campos internos como "Sistema:" e "Jogo:" nao podem causar split.
-  const headerPattern = /(?:\r?\n)(?=(?:T[ií]tulo|Mesa|#[^\n]+)\s*[:：])/i;
-  const segments = rawText.split(headerPattern).map((s) => s.trim()).filter((s) => s.length >= MIN_SEGMENT_CHARS);
-  return segments;
+  const headerPattern = /(?:\r?\n)(?=(?:T[ií]tulo(?:[ \t]+da[ \t]+mesa)?|Mesa|#[^\n]+|»[ \t]*(?:t[ií]tulo(?:[ \t]+da[ \t]+mesa)?|sistema))\s*[:：])/i;
+  const pieces = rawText.split(headerPattern);
+  // Bullet "» Título/Sistema" só separa quando o acumulado já tem o campo (ver bulletStartsNew).
+  const merged: string[] = [];
+  for (const piece of pieces) {
+    const last = merged.length - 1;
+    if (last >= 0 && BULLET_FIELD_START_RE.test(piece) && !bulletStartsNew(piece, merged[last] ?? '')) {
+      merged[last] = `${merged[last]}\n${piece}`;
+    } else {
+      merged.push(piece);
+    }
+  }
+  return merged.map((s) => s.trim()).filter((s) => s.length >= MIN_SEGMENT_CHARS);
 }
 
 // Achado real (spec 079, 2026-07-16): mantenedor colou histórico inteiro de
@@ -83,31 +112,48 @@ function splitByHeaders(rawText: string): string[] {
 //    até o HH:MM final" em vez de enumerar os prefixos conhecidos — mesma
 //    lógica: o formato de prefixo de data é decisão do cliente Discord/locale
 //    do usuário, não uma lista fechada que este parser deva memorizar.
-const AUTHOR_HEADER_RE = /^.*Ícone de cargo,\s*.+\s*—\s*.*?\d{1,2}:\d{2}\s*$/gm;
+// Spec 108 §7.2/R3: cabeçalho de mensagem do Discord, com ou sem "Ícone de cargo,".
+// Alternativa 1 (com cargo): grupo 1 = nome, qualquer forma. Alternativa 2 (sem
+// cargo): grupo 2 = nome curto, sem ":" nem ",", e que não comece com palavra de
+// agenda ("Sexta — 20:00" numa linha de horário NÃO é autor, senão parte o anúncio
+// e some com o horário). A linha inteira é casada.
+const AGENDA_WORD_RE = '(?:dias?|hor[aá]rios?|in[ií]cio|sess(?:[ãaõo]es?|[ãa]o)|sexta(?:-feira)?|s[aá]bado|domingo|segunda(?:-feira)?|ter[cç]a(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|a definir|flex[ií]vel|data)';
+const AUTHOR_HEADER_RE = new RegExp(
+  `^[ \\t]*(?:([^\\n—:,]*?)[ \\t]*,?[ \\t]*Ícone de cargo,[^\\n—]*|(?!${AGENDA_WORD_RE}(?=[ \\t,—\\r]|$))([^\\s—:,][^\\n—:,]{0,39}))[ \\t]*,?[ \\t]*—[^\\n—]*?\\d{1,2}:\\d{2}[ \\t\\r]*$`,
+  'gimu',
+);
 
-function splitByAuthorHeader(rawText: string): string[] {
-  const headerMatches = rawText.match(AUTHOR_HEADER_RE);
-  if (!headerMatches || headerMatches.length < 2) return [];
-
-  const parts = rawText.split(AUTHOR_HEADER_RE);
-  // Achado de review (CodeRabbit, PR #172): `.slice(1)` incondicional
-  // assumia que o export sempre começa com um header — descartava texto real
-  // quando o mantenedor colava um trecho parcial (export cortado no meio, ou
-  // com texto de contexto antes do primeiro autor). O filtro por
-  // MIN_SEGMENT_CHARS já existe abaixo pra descartar lixo/vazio; não precisa
-  // de slice cego em cima disso.
-  return parts
-    .map((s) => s.trim())
-    .filter((s) => s.length >= MIN_SEGMENT_CHARS);
+// Nome do autor sem as tags "[...]" do Discord. Vazio vira null.
+function authorOf(header: RegExpMatchArray): string | null {
+  const name = (header[1] ?? header[2] ?? '').replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
+  return name || null;
 }
 
-// Achado de review (Codex, PR #172): colar UMA mensagem só (1 header) cai no
-// fallback abaixo sem remover a linha de header — como parseTextForPreview só
-// usa segments[0], o metadado de autor vazava pro início do anúncio e
-// contaminava o parser. Remove a linha de header único antes de continuar,
-// mesmo sem split (não é fronteira de múltiplos anúncios, é lixo de export).
-function stripSingleAuthorHeader(rawText: string): string {
-  return rawText.replace(AUTHOR_HEADER_RE, '').trim();
+// Rodapé de bot (Dyno) copiado junto com cada anúncio: "Dyno", "APP", linha
+// " — HH:MM", "Postagem de mesa" e as linhas de instrução ▬/⚠. Não é conteúdo.
+const BOT_FOOTER_RE = /^Dyno[ \t]*\r?\n(?:APP[ \t]*\r?\n)?[^\n]*—[^\n]*\r?\n(?:Postagem de mesa[ \t]*(?:\r?\n|$))?(?:[▬⚠][^\n]*(?:\r?\n|$))*/gmu;
+
+function stripBotFooters(rawText: string): string {
+  return rawText.replace(BOT_FOOTER_RE, '');
+}
+
+// Cada cabeçalho de autor é uma mensagem do Discord: o corpo vai até o próximo
+// cabeçalho e o autor vai junto. O horário do cabeçalho não entra em lugar nenhum.
+function blocksFromAuthorHeaders(text: string, headers: RegExpMatchArray[]): AnnouncementBlock[] {
+  const blocks: AnnouncementBlock[] = [];
+  // Achado de review (CodeRabbit, PR #172): texto antes do primeiro autor (export
+  // cortado no meio, ou contexto colado) não pode ser descartado; o filtro de
+  // MIN_SEGMENT_CHARS descarta só lixo/vazio.
+  const preamble = text.slice(0, headers[0].index).trim();
+  if (preamble.length >= MIN_SEGMENT_CHARS) blocks.push({ authorName: null, text: preamble });
+
+  headers.forEach((header, i) => {
+    const start = (header.index ?? 0) + header[0].length;
+    const end = headers[i + 1]?.index ?? text.length;
+    const body = text.slice(start, end).trim();
+    if (body.length >= MIN_SEGMENT_CHARS) blocks.push({ authorName: authorOf(header), text: body });
+  });
+  return blocks;
 }
 
 // Achado real (fixture completa, 33 anúncios): o cliente Discord injeta uma
@@ -129,25 +175,38 @@ function stripImageAttachmentPlaceholders(rawText: string): string {
   return rawText.replace(IMAGE_ATTACHMENT_PLACEHOLDER_RE, '').trim();
 }
 
-export function segmentAnnouncements(rawText: string): string[] {
-  const trimmedRaw = rawText.trim();
+export type AnnouncementBlock = { authorName: string | null; text: string };
+
+// Único segmentador do import de texto (adaptador antes do motor). Devolve cada
+// anúncio com o autor do cabeçalho que o precede; o texto não traz cabeçalho nem rodapé.
+export function segmentAnnouncementBlocks(rawText: string): AnnouncementBlock[] {
+  // NFKC antes de qualquer regra: "𝒅𝒐 𝒊𝒏𝒇𝒆𝒓𝒏𝒐" e "ℭ" viram texto comum para o parser.
+  const trimmedRaw = rawText.normalize('NFKC').trim();
   if (!trimmedRaw) return [];
 
   // Removido antes de QUALQUER estratégia de split rodar — é ruído de export
   // do client Discord (placeholder de attachment), não conteúdo de anúncio
-  // nem fronteira de segmento; nenhuma das 4 estratégias abaixo deveria vê-lo.
-  const trimmed = stripImageAttachmentPlaceholders(trimmedRaw);
+  // nem fronteira de segmento; nenhuma das estratégias abaixo deveria vê-lo.
+  const trimmed = stripBotFooters(stripImageAttachmentPlaceholders(trimmedRaw)).trim();
   if (!trimmed) return [];
 
-  const byAuthorHeader = splitByAuthorHeader(trimmed);
-  if (byAuthorHeader.length > 1) return byAuthorHeader;
+  const headers = [...trimmed.matchAll(AUTHOR_HEADER_RE)];
+  if (headers.length > 1) {
+    const byAuthorHeader = blocksFromAuthorHeaders(trimmed, headers);
+    if (byAuthorHeader.length > 1) return byAuthorHeader;
+  }
 
-  const withoutSingleHeader = stripSingleAuthorHeader(trimmed);
-  const bySeparators = splitBySeparators(withoutSingleHeader);
-  if (bySeparators.length > 1) return bySeparators;
+  // Colar UMA mensagem só (1 header) cai aqui sem o header no texto: como o
+  // parseTextForPreview só usa o primeiro bloco, o metadado de autor vazava pro
+  // início do anúncio e contaminava o parser (achado de review, Codex PR #172).
+  const authorName = headers[0] ? authorOf(headers[0]) : null;
+  const withoutHeaders = trimmed.replace(AUTHOR_HEADER_RE, '').trim();
+  let texts = splitBySeparators(withoutHeaders);
+  if (texts.length <= 1) texts = splitByHeaders(withoutHeaders);
+  if (texts.length <= 1) texts = [withoutHeaders].filter((s) => s.length >= MIN_SEGMENT_CHARS);
+  return texts.map((text) => ({ authorName, text }));
+}
 
-  const byHeaders = splitByHeaders(withoutSingleHeader);
-  if (byHeaders.length > 1) return byHeaders;
-
-  return [withoutSingleHeader].filter((s) => s.length >= MIN_SEGMENT_CHARS);
+export function segmentAnnouncements(rawText: string): string[] {
+  return segmentAnnouncementBlocks(rawText).map((block) => block.text);
 }

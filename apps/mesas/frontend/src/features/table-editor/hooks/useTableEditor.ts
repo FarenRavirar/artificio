@@ -103,6 +103,7 @@ export function createDefaultEditorState(): TableEditorState {
 
     publisherRole: 'gm',
     actualGmName: '',
+    gmOmitted: false,
     masterDisplayName: '',
     contacts: [{
       channel: 'whatsapp',

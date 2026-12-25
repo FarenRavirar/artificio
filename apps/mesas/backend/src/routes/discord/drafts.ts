@@ -13,6 +13,7 @@ import { parseDiscordMessage, ensureSystemSuggestionForDraft, handlePatchDraft, 
 import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
 import { ensureDraftParseCase } from '../../discord/parseLearning.js';
 import { isCoverAssetInUse } from '../../discord/syncHelpers.js';
+import { textoColadoMessageIds } from '../../discord/textoColado.js';
 
 const router = Router();
 
@@ -60,13 +61,17 @@ router.get('/', requireAdmin, async (req: Request, res: Response) => {
 
     // WS2: filtro por origem. 'discord' (default) = só Discord; 'inbox' = só inbox;
     // 'all' = ambos. Ausente → comportamento legado (só Discord).
+    // Texto colado (manual_paste) é origem inbox, mesmo tendo discord_message_id (fila discord_import_messages).
     if (origin === 'inbox') {
-      query = query.where('import_message_id', 'is not', null);
+      query = query.where((eb) => eb.or([
+        eb('import_message_id', 'is not', null),
+        eb('discord_message_id', 'in', textoColadoMessageIds()),
+      ]));
     } else if (origin === 'all') {
       // sem filtro extra — retorna ambos
     } else {
       // default / legado: só Discord
-      query = query.where('discord_message_id', 'is not', null);
+      query = query.where('discord_message_id', 'is not', null).where('discord_message_id', 'not in', textoColadoMessageIds());
     }
 
     const validDraftStatuses: DiscordImportDraftStatus[] = ['draft', 'ready', 'needs_review', 'synced', 'rejected'];
@@ -264,9 +269,12 @@ router.delete('/rejected', requireAdmin, async (req: Request, res: Response) => 
       .where('status', '=', 'rejected');
 
     if (parsed.data.origin === 'inbox') {
-      targetQuery = targetQuery.where('import_message_id', 'is not', null);
+      targetQuery = targetQuery.where((eb) => eb.or([
+        eb('import_message_id', 'is not', null),
+        eb('discord_message_id', 'in', textoColadoMessageIds()),
+      ]));
     } else if (parsed.data.origin === 'discord') {
-      targetQuery = targetQuery.where('discord_message_id', 'is not', null);
+      targetQuery = targetQuery.where('discord_message_id', 'is not', null).where('discord_message_id', 'not in', textoColadoMessageIds());
     }
     // 'all' → sem filtro de origem (remove descartados de ambas as origens)
 

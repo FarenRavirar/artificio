@@ -36,10 +36,11 @@ export interface ImportRunMetrics {
 export const ANALYSIS_FAILED_MESSAGE = 'Falha na análise das mensagens.';
 export const INTERRUPTED_RUN_MESSAGE = 'Interrompido por reinício do servidor; use Reanalisar pendentes.';
 
-export async function createImportRun(input: { parseTotal: number; userId?: string }): Promise<string> {
+// sourceKind: origem da rodada ('discord_chat_exporter_json' no JSON; 'manual_paste' no texto colado). Coluna TEXT sem CHECK (migration_131).
+export async function createImportRun(input: { parseTotal: number; userId?: string; sourceKind?: string }): Promise<string> {
   const row = await db.insertInto('discord_import_runs')
     .values({
-      source_kind: 'discord_chat_exporter_json',
+      source_kind: input.sourceKind ?? 'discord_chat_exporter_json',
       status: 'running',
       parse_total: input.parseTotal,
       ended_at: null,

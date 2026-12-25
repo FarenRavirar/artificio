@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import { normalizeLooseText } from '../inbox/normalizeLooseText.js';
-import { segmentAnnouncements } from '../inbox/segmentation.js';
+import { segmentAnnouncementBlocks } from '../inbox/segmentation.js';
 import { textToRawMessage } from '../inbox/adapters/textToRawMessage.js';
-import { parseDiscordAnnouncement, stripNullBytes } from './parseDiscordAnnouncement.js';
-import type { SystemEntry, MatchEntry } from './parseDiscordAnnouncement.js';
+import { stripNullBytes } from './parseDiscordAnnouncement.js';
 import { buildTableDraftFields, extractContacts, extractSchedules, DraftStateError } from './syncHelpers.js';
 import { recordParseCase } from './parseLearning.js';
+import { parseDiscordRawMessage } from './parseDiscordRawMessage.js';
 import type { ImportTableDraft } from './types.js';
 
 export interface ParsePreviewResult {
@@ -15,16 +15,9 @@ export interface ParsePreviewResult {
   schedules: ReturnType<typeof extractSchedules>;
 }
 
-/** Catálogos de plataforma/cenário para o parse-preview (mesmo shape do fluxo admin). */
-export type PreviewParserCatalogs = {
-  vtt?: MatchEntry[];
-  communication?: MatchEntry[];
-  scenarios?: MatchEntry[];
-};
-
 /**
  * Requisito 8 (spec 079): reaproveita a MESMA engine do fluxo admin
- * (segmentação + normalizador de labels grudados + parser +
+ * (segmentação + normalizador de labels grudados + parseDiscordRawMessage +
  * buildTableDraftFields/extractContacts/extractSchedules já usados pelo sync
  * real de Discord/texto colado) para o fluxo PÚBLICO de pré-preenchimento no
  * `create-table`. Nenhuma lógica de parsing/tradução de campo é duplicada —
@@ -41,10 +34,14 @@ export type PreviewParserCatalogs = {
  * no payload de `POST /gm/tables`), fechando o loop de aprendizado com a
  * correção humana quando o mestre publica.
  *
- * Fase 6 (spec 096, T6.1): `platforms` (VTT/comunicação/cenário) e
- * `labelAliases` (correções humanas aprendidas) são os MESMOS insumos que o
- * fluxo admin carrega em routes/discord/utils.ts — sem eles o parser lia
- * "Plataformas: Roll20" e descartava a informação (vtt_platform_id null).
+ * Catálogos (VTT/comunicação/cenário), `labelAliases` (correções humanas
+ * aprendidas) e sistemas são carregados pela própria função de preparo
+ * (spec 108 R1). Texto colado não tem servidor/canal/autor, então o escopo de
+ * label_alias é GLOBAL. Sem os catálogos, o parser lia "Plataformas: Roll20" e
+ * descartava a informação (vtt_platform_id null) — spec 096 T6.1.
+ *
+ * Observação de roles fica desligada (`observar: false`): o editor público não
+ * grava nada na fila de revisão.
  *
  * Fase 6 (T6.2/Falha 6): o `table` devolvido carrega também os sinais que o
  * front consome para avisar o mestre — `missing_fields` (o que o parser não
@@ -54,26 +51,22 @@ export type PreviewParserCatalogs = {
  * inventar correspondência). Os sinais são metadados de preview — nunca são
  * reenviados como campos de mesa.
  */
-export async function parseTextForPreview(
-  rawText: string,
-  systems: SystemEntry[] = [],
-  platforms?: PreviewParserCatalogs,
-  labelAliases?: Record<string, string[]>,
-): Promise<ParsePreviewResult> {
-  const segments = segmentAnnouncements(rawText);
-  const firstSegment = segments[0];
-  if (!firstSegment) {
+export async function parseTextForPreview(rawText: string): Promise<ParsePreviewResult> {
+  const blocks = segmentAnnouncementBlocks(rawText);
+  const firstBlock = blocks[0];
+  if (!firstBlock) {
     return { parseCaseId: null, table: null, contacts: [], schedules: [] };
   }
 
-  const normalized = normalizeLooseText(stripNullBytes(firstSegment));
-  const rawMessage = textToRawMessage(normalized, undefined);
-  const draft = parseDiscordAnnouncement(rawMessage, systems, undefined, platforms, labelAliases);
+  const normalized = normalizeLooseText(stripNullBytes(firstBlock.text));
+  const rawMessage = textToRawMessage(normalized, undefined, firstBlock.authorName);
+  const result = await parseDiscordRawMessage(rawMessage, { observar: false });
 
-  if (!draft) {
+  if (!result) {
     return { parseCaseId: null, table: null, contacts: [], schedules: [] };
   }
 
+  const { parsed: draft, normalized: normalizedResult } = result;
   const gmName = draft.table.raw_gm_name;
   // Achado de review (CodeRabbit, PR #172): buildTableDraftFields lança
   // DraftStateError quando draft.table.title está ausente — correto pro
@@ -84,7 +77,7 @@ export async function parseTextForPreview(
   // devolvia 500 em vez do preview parcial esperado pelo requisito 8.
   let tableFields: Record<string, unknown> | null;
   try {
-    tableFields = buildTableDraftFields(draft, gmName, draft.table.cover_url ?? null) as unknown as Record<string, unknown>;
+    tableFields = buildTableDraftFields(normalizedResult.draft, gmName, draft.table.cover_url ?? null) as unknown as Record<string, unknown>;
   } catch (err) {
     if (!(err instanceof DraftStateError)) throw err;
     tableFields = null;
@@ -103,11 +96,14 @@ export async function parseTextForPreview(
       ? {
           ...tableFields,
           _extracted_fields: extractedDraftFields(draft),
+          // missing_fields fica no parser cru: é o que o parser NÃO achou, e o
+          // front traduz essas chaves. A normalização acrescenta chaves de
+          // validação de sync que o preview nunca exibiu.
           missing_fields: draft.missing_fields,
-          _slots_ambiguity: draft.table._slots_ambiguity ?? null,
-          _price_ambiguity: draft.table._price_ambiguity ?? null,
-          _schedule_ambiguity: draft.table._schedule_ambiguity ?? null,
-          raw_system_hint: draft.table.raw_system_hint ?? null,
+          _slots_ambiguity: normalizedResult.draft.table._slots_ambiguity ?? null,
+          _price_ambiguity: normalizedResult.draft.table._price_ambiguity ?? null,
+          _schedule_ambiguity: normalizedResult.draft.table._schedule_ambiguity ?? null,
+          raw_system_hint: normalizedResult.draft.table.raw_system_hint ?? null,
         }
       : null,
     contacts,
@@ -168,6 +164,7 @@ async function recordPreviewCase(
     message: { id: previewMessageId, content_raw: rawMessage.content_raw },
     discordMessageId: null,
     importMessageId: null,
+    // Mesmo tipo que o caminho JSON grava em deterministicResult: o draft parseado, sem defaults.
     deterministicResult: draft,
     finalResult: null,
     finalAction: 'draft',

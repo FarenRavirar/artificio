@@ -115,6 +115,8 @@ export interface DiscordTableDraftTable {
    * como fonte de `actual_gm_name`, que fica errado nesse caso.
    */
   raw_gm_name: string | null;
+  /** Spec 108 §7.5: anúncio de anunciante sem mestre, por opção explícita do editor. Nome válido desliga. */
+  gm_omitted?: boolean;
   /** Fase B/C (spec 058): campos novos de auto-preenchimento — ver `auto-preenchimento-draft.md`. */
   scenario_id: string | null;
   raw_scenario_hint: string | null;

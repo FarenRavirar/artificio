@@ -73,16 +73,13 @@ export const discordSyncConfig: SyncDraftCoreConfig = {
   // Paridade com inbox (getSourceId: message.id). O snowflake já vai em source_url.
   getSourceId: (message) => message.id as string,
   getSourceUrl: (message) => (message.discord_message_url as string) ?? null,
-  // Requisito 7 (spec 079): prefere o nome extraído do TEXTO do anúncio
-  // ("Mestre:"/"Narrador:"/"GM:"/"DM:") quando presente — quem posta a
-  // mensagem no Discord nem sempre é o mestre de fato (achado real: "Narrador:
-  // um conhecido meu, apenas estou postando por ele"). Fallback pro autor da
-  // mensagem preserva o comportamento estável de sempre quando o texto não
-  // traz o label.
-  getGmName: (payload) => payload.table.raw_gm_name ?? payload.source.author_name ?? null,
+  // Spec 108 R5 (§7.5): o nome do mestre é só o extraído do TEXTO do anúncio
+  // ("Mestre:"/"Narrador:"/"GM:"/"DM:", raw_gm_name). Sem ele, vazio: quem posta
+  // no Discord (author_name) não é o mestre (achado Narrador, spec 079 req. 7).
+  getGmName: (payload) => payload.table.raw_gm_name ?? null,
   ValidationError: DiscordDraftSyncValidationError,
 };
 
 export async function syncDiscordDraftToTable(draftId: string, options: SyncDraftOptions = {}): Promise<SyncResult> {
-  return syncDraftToTable(draftId, discordSyncConfig, undefined, options);
+  return syncDraftToTable(draftId, discordSyncConfig, options);
 }

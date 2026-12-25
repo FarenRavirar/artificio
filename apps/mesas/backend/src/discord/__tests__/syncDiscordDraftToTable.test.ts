@@ -64,7 +64,7 @@ describe('syncDiscordDraftToTable', () => {
 
     const result = await syncDiscordDraftToTable('draft-1');
 
-    expect(syncDraftToTable).toHaveBeenCalledWith('draft-1', expect.any(Object), undefined, {});
+    expect(syncDraftToTable).toHaveBeenCalledWith('draft-1', expect.any(Object), {});
     expect(result).toEqual(mockResult);
   });
 });
@@ -75,9 +75,9 @@ describe('discordSyncConfig.getGmName (requisito 7, spec 079)', () => {
     expect(discordSyncConfig.getGmName(payload)).toBe('Mariana');
   });
 
-  it('cai para author_name quando raw_gm_name está ausente (comportamento estável anterior)', () => {
+  it('NÃO cai para author_name quando raw_gm_name está ausente (spec 108 R5: quem publica não é o mestre)', () => {
     const payload = makePayload({ raw_gm_name: null, author_name: 'EzPhilipp' });
-    expect(discordSyncConfig.getGmName(payload)).toBe('EzPhilipp');
+    expect(discordSyncConfig.getGmName(payload)).toBeNull();
   });
 
   it('retorna null quando nem texto nem autor têm nome', () => {

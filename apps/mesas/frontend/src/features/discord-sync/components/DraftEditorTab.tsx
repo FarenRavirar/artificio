@@ -511,7 +511,7 @@ export function DraftEditorTab({
           <FieldInsightNote field="contact_url" insight={fieldInsights?.contact_url} onApply={onApplySuggestion} onAuditField={onAuditField} auditingThisField={auditingFields?.has('contact_url') ?? false} />
           {authorName && (
             <span className="mt-1 block text-xs text-white/45">
-              Divulgado por: {authorName} (autor Discord do anúncio — vira "Mestre responsável" só se o campo abaixo estiver vazio)
+              Divulgado por: {authorName} (quem postou o anúncio no Discord; não é o mestre)
             </span>
           )}
         </label>
@@ -519,13 +519,29 @@ export function DraftEditorTab({
           <span className={labelClass}>Nome do mestre</span>
           <input
             value={form.raw_gm_name}
-            onChange={(e) => onUpdateForm('raw_gm_name', e.target.value)}
+            onChange={(e) => {
+              onUpdateForm('raw_gm_name', e.target.value);
+              // Spec 108 §7.5: nome digitado desfaz a opção de publicar sem mestre.
+              if (e.target.value.trim()) onUpdateForm('gm_omitted', false);
+            }}
+            disabled={form.gm_omitted}
             className={inputClass}
-            placeholder={authorName ? `Ex: ${authorName}` : 'Ex: Mestre Arandur'}
+            placeholder="Ex: Mestre Arandur"
           />
+          <label className="mt-2 flex items-center gap-2 text-xs text-white/70">
+            <input
+              type="checkbox"
+              checked={form.gm_omitted}
+              onChange={(e) => {
+                onUpdateForm('gm_omitted', e.target.checked);
+                if (e.target.checked) onUpdateForm('raw_gm_name', '');
+              }}
+            />
+            Publicar sem mestre (anunciante; o card não mostra o mestre)
+          </label>
           <span className="mt-1 block text-xs text-white/45">
             Extraído do texto quando o anúncio traz "Mestre:"/"Narrador:"/"GM:"/"DM:" explícito.
-            Opcional: sem preencher, "Mestre responsável" usa quem postou o anúncio no Discord — nem sempre é o mestre de fato. Obrigatório quando esse nome tiver menos de 2 caracteres.
+            Obrigatório: sem ele o anúncio não sincroniza. Quem postou no Discord não entra como mestre.
           </span>
         </label>
         <div className="md:col-span-2">

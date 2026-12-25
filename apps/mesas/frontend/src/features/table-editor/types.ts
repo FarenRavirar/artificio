@@ -150,6 +150,8 @@ export interface TableEditorState {
   // ── Mestre e contato ────────────────────────────────────────────────────
   publisherRole: 'gm' | 'announcer';
   actualGmName: string;
+  /** Marca do anunciante sem mestre (spec 108 §7.5): vem do banco; o editor nunca a liga. */
+  gmOmitted: boolean;
   masterDisplayName: string;
   /**
    * Contatos no shape de EDIÇÃO único (T4.0r): tipo consolidado em

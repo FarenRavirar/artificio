@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { db } from '../db/index.js';
 import { ingestMessages, discordConfig } from '../discord/index.js';
+import { TEXTO_COLADO_SOURCE_ID } from '../discord/textoColado.js';
 
 async function main() {
   const botToken = discordConfig.botToken;
@@ -13,6 +14,7 @@ async function main() {
     .selectFrom('discord_import_sources')
     .selectAll()
     .where('enabled', '=', true)
+    .where('id', '<>', TEXTO_COLADO_SOURCE_ID)
     .execute();
 
   if (sources.length === 0) {

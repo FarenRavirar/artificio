@@ -9,19 +9,14 @@ function makePayload(overrides: { raw_gm_name?: string | null; author_name?: str
   } as ImportTableDraft;
 }
 
-describe('inboxSyncConfig.getGmName (requisito 7, spec 079)', () => {
-  it('admin logado (adminDisplayName) tem prioridade máxima — confirmação humana explícita', () => {
-    const payload = makePayload({ raw_gm_name: 'Mariana', author_name: null });
-    expect(inboxSyncConfig.getGmName(payload, 'Admin Logado')).toBe('Admin Logado');
-  });
-
-  it('sem adminDisplayName, prefere raw_gm_name extraído do texto', () => {
+describe('inboxSyncConfig.getGmName (spec 108 R5 / §7.5)', () => {
+  it('usa raw_gm_name do rascunho', () => {
     const payload = makePayload({ raw_gm_name: 'Mariana' });
-    expect(inboxSyncConfig.getGmName(payload, undefined)).toBe('Mariana');
+    expect(inboxSyncConfig.getGmName(payload)).toBe('Mariana');
   });
 
-  it('cai para author_name (sempre null em texto colado manual) quando raw_gm_name ausente', () => {
-    const payload = makePayload({ raw_gm_name: null, author_name: null });
-    expect(inboxSyncConfig.getGmName(payload, undefined)).toBeNull();
+  it('autor da mensagem (author_name) NÃO vira mestre: sem raw_gm_name, vazio', () => {
+    const payload = makePayload({ raw_gm_name: null, author_name: 'Quem Publicou' });
+    expect(inboxSyncConfig.getGmName(payload)).toBeNull();
   });
 });

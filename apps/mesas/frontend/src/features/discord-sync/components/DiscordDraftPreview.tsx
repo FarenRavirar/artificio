@@ -35,8 +35,6 @@ interface Props {
   readonly onClose: () => void;
   readonly api: DraftApiOperations;
   readonly onBeforeSync?: (draft: DiscordDraft) => Promise<{ tableId: string; created: boolean } | null>;
-  /** Nome do admin logado; só em rascunho do inbox, onde ele vira o mestre no sync. */
-  readonly adminName?: string;
   /** Aba aberta no mount (badge de duplicata abre direto em 'duplicates'). */
   readonly initialTab?: 'duplicates';
   /** Decisão de duplicata registrada na aba: o pai recarrega o badge da lista. */
@@ -280,9 +278,9 @@ function DraftActions({ draft, h, linked, onBeforeSync, onRefreshImage, refreshi
   );
 }
 
-export function DiscordDraftPreview({ draft, onUpdate, onClose, api, onBeforeSync, adminName, initialTab, onDuplicateResolved, onOpenTableDuplicates }: Props) {
+export function DiscordDraftPreview({ draft, onUpdate, onClose, api, onBeforeSync, initialTab, onDuplicateResolved, onOpenTableDuplicates }: Props) {
   const { confirm } = useConfirm();
-  const h = useDraftForm(draft, api, onUpdate, adminName);
+  const h = useDraftForm(draft, api, onUpdate);
   const setActiveTab = h.setActiveTab;
   useEffect(() => {
     if (initialTab) setActiveTab(initialTab);

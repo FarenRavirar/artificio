@@ -3,7 +3,7 @@ import { requireAdmin } from '../../middleware/auth.js';
 import { importDiscordChatExporterJson, extractJsonPayload, parseUploadedJsonBuffer } from '../../discord/chatExporterImportService.js';
 import { DiscordChatExporterValidationError } from '../../discord/chatExporterAdapter.js';
 import { db } from '../../db/index.js';
-import { validateReparseMessageIds, buildContentIndex, reparseOneMessage, recordImportRun } from './utils.js';
+import { validateReparseMessageIds, buildContentIndex, reparseOneMessage, recordImportRun, readAcceptPaidTables, readRequireExplicitContact } from './utils.js';
 import { uploadJsonFile } from './preview.js';
 import { loadCommunicationPlatformsForParser, loadScenariosForParser, loadSystemsForParser, loadVttPlatformsForParser } from '../../discord/shared.js';
 import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
@@ -105,31 +105,6 @@ function shouldAutoParse(raw: unknown): boolean {
   const value = (raw as Record<string, unknown>).autoParse;
   if (value === true) return true;
   return typeof value === 'string' && ['true', '1', 'yes', 'on'].includes(value.trim().toLowerCase());
-}
-
-// DEB-058-XX: filtro funcional de mesa paga na UI de import. Default `true`
-// (aceita pagas) se o campo não vier — só existe controle explícito quando o
-// cliente manda `acceptPaidTables`. String/boolean por vir de JSON body ou
-// FormData (multipart não tem tipo boolean nativo).
-function readAcceptPaidTables(raw: unknown): boolean {
-  if (!raw || typeof raw !== 'object') return true;
-  const value = (raw as Record<string, unknown>).acceptPaidTables;
-  if (value === undefined || value === null) return true;
-  if (value === false) return false;
-  if (value === true) return true;
-  return !(typeof value === 'string' && ['false', '0', 'no', 'off'].includes(value.trim().toLowerCase()));
-}
-
-// Achado do mantenedor 2026-07-08: filtro "só com contato explícito" movido
-// da tela de revisão (ocultação visual pós-import) pra opção real de import —
-// mesma forma do readAcceptPaidTables acima. Default `false` (não filtra,
-// comportamento anterior preservado) se o campo não vier.
-function readRequireExplicitContact(raw: unknown): boolean {
-  if (!raw || typeof raw !== 'object') return false;
-  const value = (raw as Record<string, unknown>).requireExplicitContact;
-  if (value === true) return true;
-  if (typeof value === 'string') return ['true', '1', 'yes', 'on'].includes(value.trim().toLowerCase());
-  return false;
 }
 
 // DEB-058-XX: o import aceita até 2000 mensagens/lote (chatExporterImportService),

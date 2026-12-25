@@ -8,8 +8,14 @@ const compile = (frag: { compile: (db: Kysely<unknown>) => { sql: string } }) =>
 
 describe('gmDisplayName — um nome de mestre em todas as superfícies (spec 106 R4)', () => {
   it('sobrescrita da mesa vence o perfil, e string só de espaços não conta', () => {
+    expect(compile(tableGmDisplayNameSql())).toContain(
+      "ELSE COALESCE(NULLIF(btrim(t.master_display_name), ''), gm.nickname, p.display_name, gm.slug) END",
+    );
+  });
+
+  it('mesa de anunciante: só actual_gm_name, nunca o perfil de quem publicou (spec 108 §7.5)', () => {
     expect(compile(tableGmDisplayNameSql())).toBe(
-      "COALESCE(NULLIF(btrim(t.master_display_name), ''), gm.nickname, p.display_name, gm.slug)",
+      "CASE WHEN t.publisher_role = 'announcer' THEN NULLIF(btrim(t.actual_gm_name), '') ELSE COALESCE(NULLIF(btrim(t.master_display_name), ''), gm.nickname, p.display_name, gm.slug) END",
     );
   });
 

@@ -2,14 +2,18 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { db } from '../../db/index.js';
 import { DraftNotFoundError, DraftStateError } from '../../discord/syncHelpers.js';
-import { parseDiscordAnnouncement, normalizeDiscordTableDraft, normalizeDraftPayload } from '../../discord/index.js';
+import { normalizeDraftPayload } from '../../discord/index.js';
+import { parseDiscordRawMessage } from '../../discord/parseDiscordRawMessage.js';
 import { stripSeparatorLines } from '../../discord/parseDiscordAnnouncement.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import { textToRawMessage } from '../../inbox/adapters/textToRawMessage.js';
+import { segmentAnnouncementBlocks } from '../../inbox/segmentation.js';
 import { syncImportDraftToTable, DraftSyncValidationError } from '../../inbox/syncImportDraftToTable.js';
-import { handlePatchDraft, restoreDraft } from '../discord/utils.js';
+import { handlePatchDraft, restoreDraft, reparseOneMessage, readAcceptPaidTables, readRequireExplicitContact } from '../discord/utils.js';
+import { isTextoColadoDraft, isTextoColadoMessage } from '../../discord/textoColado.js';
+import { syncDiscordDraftToTable, DiscordDraftSyncValidationError } from '../../discord/syncDiscordDraftToTable.js';
+import { sql } from 'kysely';
 import { triggerTableDuplicateScan } from '../../services/duplicateScanTrigger.js';
-import { loadSystemsForParser } from '../../discord/shared.js';
 import { toNumberOrNull, listDraftsSchema } from './utils.js';
 import type { DiscordImportDraftStatus } from '../../db/types.js';
 
@@ -25,17 +29,23 @@ router.get('/', requireAdmin, async (req: Request, res: Response) => {
     }
     const { status, limit = '50', offset = '0', origin } = parsed.data;
 
+    // Inbox = rascunho legado (import_messages) + texto colado (discord_import_messages, manual_paste).
     let query = db
       .selectFrom('discord_import_table_drafts')
-      .innerJoin('import_messages', 'import_messages.id', 'discord_import_table_drafts.import_message_id')
+      .leftJoin('import_messages', 'import_messages.id', 'discord_import_table_drafts.import_message_id')
+      .leftJoin('discord_import_messages', 'discord_import_messages.id', 'discord_import_table_drafts.discord_message_id')
+      .where((eb) => eb.or([
+        eb('discord_import_table_drafts.import_message_id', 'is not', null),
+        eb('discord_import_messages.source_kind', '=', 'manual_paste'),
+      ]))
       .select([
         'discord_import_table_drafts.id',
         'discord_import_table_drafts.status',
         'discord_import_table_drafts.confidence',
         'discord_import_table_drafts.normalized_payload',
         'discord_import_table_drafts.created_at',
-        'import_messages.source_type',
-        'import_messages.raw_text',
+        sql<string>`COALESCE(import_messages.source_type, discord_import_messages.source_kind)`.as('source_type'),
+        sql<string | null>`COALESCE(import_messages.raw_text, discord_import_messages.content_raw)`.as('raw_text'),
       ])
       .orderBy('discord_import_table_drafts.created_at', 'desc')
       .limit(Math.min(Number(limit) || 50, 100))
@@ -45,7 +55,7 @@ router.get('/', requireAdmin, async (req: Request, res: Response) => {
       query = query.where('discord_import_table_drafts.status', '=', status as DiscordImportDraftStatus);
     }
     if (origin) {
-      query = query.where('import_messages.source_type', '=', origin);
+      query = query.where(sql<string>`COALESCE(import_messages.source_type, discord_import_messages.source_kind)`, '=', origin);
     }
 
     const rows = await query.execute();
@@ -80,16 +90,16 @@ router.post('/:id/sync', requireAdmin, async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'ID do draft obrigatório.' });
     }
 
-    const adminDisplayName = req.user?.name ?? undefined;
-
-    const result = await syncImportDraftToTable(draftId, adminDisplayName);
+    // Texto colado sincroniza pelo motor da fila do Discord; legado (import_messages) pelo inbox.
+    const colado = await isTextoColadoDraft(draftId);
+    const result = colado ? await syncDiscordDraftToTable(draftId) : await syncImportDraftToTable(draftId);
     await triggerTableDuplicateScan('inbox-sync');
     return res.json({ data: result });
   } catch (error: unknown) {
     if (error instanceof DraftNotFoundError) {
       return res.status(404).json({ error: error.message });
     }
-    if (error instanceof DraftSyncValidationError) {
+    if (error instanceof DraftSyncValidationError || error instanceof DiscordDraftSyncValidationError) {
       return res.status(422).json({ error: error.message, missing_fields: error.missingFields });
     }
     if (error instanceof DraftStateError) {
@@ -107,7 +117,8 @@ router.get('/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
     const row = await db
       .selectFrom('discord_import_table_drafts')
-      .innerJoin('import_messages', 'import_messages.id', 'discord_import_table_drafts.import_message_id')
+      .leftJoin('import_messages', 'import_messages.id', 'discord_import_table_drafts.import_message_id')
+      .leftJoin('discord_import_messages', 'discord_import_messages.id', 'discord_import_table_drafts.discord_message_id')
       .select([
         'discord_import_table_drafts.id',
         'discord_import_table_drafts.discord_message_id',
@@ -124,23 +135,16 @@ router.get('/:id', requireAdmin, async (req: Request, res: Response) => {
         'discord_import_table_drafts.image_upload_last_at',
         'discord_import_table_drafts.created_at',
         'discord_import_table_drafts.updated_at',
-        'import_messages.content_raw',
-        'import_messages.raw_text',
+        sql<string | null>`COALESCE(import_messages.content_raw, discord_import_messages.content_raw)`.as('content_raw'),
+        sql<string | null>`COALESCE(import_messages.raw_text, discord_import_messages.content_raw)`.as('raw_text'),
+        'discord_import_messages.source_kind',
       ])
       .where('discord_import_table_drafts.id', '=', req.params.id)
       .executeTakeFirst();
 
-    if (!row) {
-      const noJoin = await db
-        .selectFrom('discord_import_table_drafts')
-        .select(['id', 'import_message_id'])
-        .where('id', '=', req.params.id)
-        .executeTakeFirst();
-      if (!noJoin) return res.status(404).json({ error: 'Draft não encontrado.' });
-      if (!noJoin.import_message_id) {
-        return res.status(422).json({ error: 'Draft de Discord não acessível via Inbox.' });
-      }
-      return res.status(500).json({ error: 'Mensagem de origem não encontrada.' });
+    if (!row) return res.status(404).json({ error: 'Draft não encontrado.' });
+    if (!row.import_message_id && row.source_kind !== 'manual_paste') {
+      return res.status(422).json({ error: 'Draft de Discord não acessível via Inbox.' });
     }
 
     const mergedRawContent = row.content_raw || row.raw_text;
@@ -165,10 +169,11 @@ router.get('/:id', requireAdmin, async (req: Request, res: Response) => {
 
 router.patch('/:id', requireAdmin, async (req: Request, res: Response) => {
   try {
+    const colado = await isTextoColadoDraft(req.params.id);
     const result = await handlePatchDraft(req, {
       preTransitionChecks: (current, _data) => {
         const importMsgId = current.import_message_id as string | null;
-        if (!importMsgId) {
+        if (!importMsgId && !colado) {
           return { status: 422, body: { error: 'Draft de Discord não pode ser editado via Inbox.' } };
         }
         if (current.status === 'synced') {
@@ -224,7 +229,18 @@ router.post('/:id/reparse', requireAdmin, async (req: Request, res: Response) =>
       return res.status(422).json({ error: 'Draft descartado. Restaure antes de reparsar.' });
     }
     if (!draft.import_message_id) {
-      return res.status(422).json({ error: 'Draft de Discord não suporta reparse via Inbox.' });
+      // Texto colado: reparse pelo mesmo motor da fila (reparseOneMessage), no rascunho existente.
+      const message = draft.discord_message_id && await isTextoColadoMessage(draft.discord_message_id)
+        ? await db.selectFrom('discord_import_messages').selectAll().where('id', '=', draft.discord_message_id).executeTakeFirst()
+        : undefined;
+      if (!message) return res.status(422).json({ error: 'Draft de Discord não suporta reparse via Inbox.' });
+      const outcome = await reparseOneMessage(message, new Map(), req.user?.userId, readAcceptPaidTables(req.body), undefined, undefined, readRequireExplicitContact(req.body));
+      if (outcome !== 'parsed') {
+        return res.status(422).json({ error: `Reparse não gerou rascunho (${outcome}).` });
+      }
+      const reparsed = await db.selectFrom('discord_import_table_drafts').selectAll().where('id', '=', req.params.id).executeTakeFirst();
+      await triggerTableDuplicateScan('inbox-reparse');
+      return res.json({ data: reparsed });
     }
 
     const importMsg = await db
@@ -236,11 +252,19 @@ router.post('/:id/reparse', requireAdmin, async (req: Request, res: Response) =>
     if (!importMsg) return res.status(404).json({ error: 'Mensagem de origem não encontrada.' });
 
     const rawContent = importMsg.content_raw || importMsg.raw_text || '';
-    const rawMessage = textToRawMessage(rawContent, importMsg.thread_name ?? undefined);
-    const systems = await loadSystemsForParser();
-    const parsed = parseDiscordAnnouncement(rawMessage, systems);
+    // Conteúdo legado pode trazer cabeçalho "Autor — HH:MM" e rodapé do bot: o
+    // adaptador separa os dois. import_messages não guarda autor (R6), então sem
+    // cabeçalho o autor vem do payload já parseado do draft.
+    const blocks = segmentAnnouncementBlocks(rawContent);
+    const single = blocks.length === 1 ? blocks[0] : undefined;
+    const payloadSource = normalizeDraftPayload(draft.normalized_payload).source;
+    const payloadAuthor = payloadSource && typeof payloadSource === 'object' && 'author_name' in payloadSource && typeof payloadSource.author_name === 'string'
+      ? payloadSource.author_name
+      : null;
+    const rawMessage = textToRawMessage(single?.text ?? rawContent, importMsg.thread_name ?? undefined, single?.authorName ?? payloadAuthor);
+    const result = await parseDiscordRawMessage(rawMessage, { observar: false });
 
-    if (!parsed) {
+    if (!result) {
       await db
         .updateTable('import_messages')
         .set({ status: 'error', parse_error: 'Mensagem sem conteúdo elegível para virar draft.' })
@@ -249,7 +273,7 @@ router.post('/:id/reparse', requireAdmin, async (req: Request, res: Response) =>
       return res.status(422).json({ error: 'Mensagem sem conteúdo elegível para virar draft.' });
     }
 
-    const normalized = normalizeDiscordTableDraft(parsed, systems);
+    const { parsed, normalized } = result;
 
     const [updated] = await db.transaction().execute(async (trx) => {
       const [result] = await trx

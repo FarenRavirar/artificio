@@ -27,7 +27,9 @@ vi.mock('../../discord/shared', () => ({
   loadScenariosForParser: vi.fn().mockResolvedValue([]),
 }));
 
-vi.mock('./utils', () => ({
+vi.mock('./utils', async (importOriginal) => ({
+  // Leitores de opção (readAcceptPaidTables/readRequireExplicitContact) ficam reais: o teste lê o contrato.
+  ...(await importOriginal<typeof import('./utils.js')>()),
   validateReparseMessageIds: vi.fn(() => undefined),
   buildContentIndex: vi.fn(() => new Map()),
   reparseOneMessage: vi.fn(),

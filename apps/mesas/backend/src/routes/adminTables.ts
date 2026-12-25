@@ -353,7 +353,6 @@ async function applyReimportDecision(
   parseCaseId: string,
   decision: DuplicateDecision,
   adminUserId: string | null,
-  adminDisplayName: string | undefined,
   archivedTableId: string,
 ): Promise<string> {
   const target = await db
@@ -371,11 +370,11 @@ async function applyReimportDecision(
   } else if (decision === 'update_existing') {
     const options = { acceptArchivedUpdate: true, reimportDecision: { mode: 'update' as const, parseCaseId, tableId: archivedTableId } };
     if (target.discord_message_id) await syncDiscordDraftToTable(target.draft_id, options);
-    else await syncImportDraftToTable(target.draft_id, adminDisplayName, options);
+    else await syncImportDraftToTable(target.draft_id, options);
   } else {
     const options = { reimportDecision: { mode: 'separate' as const, parseCaseId } };
     if (target.discord_message_id) await syncDiscordDraftToTable(target.draft_id, options);
-    else await syncImportDraftToTable(target.draft_id, adminDisplayName, options);
+    else await syncImportDraftToTable(target.draft_id, options);
   }
   return target.draft_id;
 }
@@ -422,13 +421,12 @@ async function applyCandidateEffect(
   decision: DuplicateDecision,
   feedbackId: string | null,
   adminUserId: string | null,
-  adminName: string | undefined,
 ): Promise<string | null> {
   const parseCaseId = existing.candidate_parse_case_id;
   if (!parseCaseId || !isReimportArchivedCandidate(existing)) return null;
   let draftId: string;
   try {
-    draftId = await applyReimportDecision(parseCaseId, decision, adminUserId, adminName, existing.table_id);
+    draftId = await applyReimportDecision(parseCaseId, decision, adminUserId, existing.table_id);
   } catch (error: unknown) {
     await releaseCandidateDecision(existing, decision, feedbackId);
     if (isDecisionValidationError(error)) return error.message;
@@ -461,7 +459,7 @@ router.patch('/table-duplicate-candidates/:id', authMiddleware, async (req: Requ
     }
     if (!claim) return res.status(409).json({ error: 'Candidato já foi resolvido.' });
 
-    const effectError = await applyCandidateEffect(existing, decision, claim.feedbackId, adminUserId, req.user?.name);
+    const effectError = await applyCandidateEffect(existing, decision, claim.feedbackId, adminUserId);
     if (effectError) return res.status(422).json({ error: effectError });
 
     await triggerTableDuplicateScan('table-duplicate-decision');

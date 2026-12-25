@@ -300,6 +300,7 @@ export interface TablesTable {
   featured: Generated<boolean>;
   publisher_role: Generated<PublisherRole>;
   actual_gm_name: string | null;
+  gm_omitted: Generated<boolean>;
   is_ddal: Generated<boolean>;
   ddal_code: string | null;
   ddal_name: string | null;
@@ -774,8 +775,8 @@ export type NewVttPlatformSuggestion = Insertable<VttPlatformSuggestionsTable>;
 export type VttPlatformSuggestionUpdate = Updateable<VttPlatformSuggestionsTable>;
 
 // Migration 115: Pipeline de importação Discord/Covil
-/** DB/Kysely: coluna discord_import_messages.source_kind. Discord-only — não inclui 'manual_paste' (inbox vai para import_messages.source_type). */
-export type DiscordImportSourceKind = 'discord_bot' | 'discord_chat_exporter_json';
+/** DB/Kysely: coluna discord_import_messages.source_kind. 'manual_paste' = texto colado (spec 108, origem sintética). */
+export type DiscordImportSourceKind = 'discord_bot' | 'discord_chat_exporter_json' | 'manual_paste';
 export type DiscordSourceChannelType = 'text' | 'announcement' | 'forum';
 export type DiscordImportMessageStatus = 'pending' | 'parsed' | 'needs_review' | 'synced' | 'ignored' | 'error';
 export type DiscordImportDraftStatus = 'draft' | 'ready' | 'needs_review' | 'synced' | 'rejected';

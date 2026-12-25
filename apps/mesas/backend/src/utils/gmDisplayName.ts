@@ -10,6 +10,9 @@ import { sql } from 'kysely';
 export const gmProfileDisplayNameSql = () =>
   sql<string>`COALESCE(gm.nickname, p.display_name, gm.slug)`;
 
-/** Nome do mestre numa mesa: a sobrescrita da mesa (spec 096) vence o perfil. */
+/**
+ * Nome do mestre numa mesa: a sobrescrita da mesa (spec 096) vence o perfil.
+ * Spec 108 §7.5: mesa de anunciante mostra só `actual_gm_name` (ou nada); o perfil de quem publicou nunca vira mestre.
+ */
 export const tableGmDisplayNameSql = () =>
-  sql<string>`COALESCE(NULLIF(btrim(t.master_display_name), ''), gm.nickname, p.display_name, gm.slug)`;
+  sql<string | null>`CASE WHEN t.publisher_role = 'announcer' THEN NULLIF(btrim(t.actual_gm_name), '') ELSE COALESCE(NULLIF(btrim(t.master_display_name), ''), gm.nickname, p.display_name, gm.slug) END`;

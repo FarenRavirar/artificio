@@ -113,7 +113,8 @@ export function editorStateToCardPreview(
     system_website_url: options.systemWebsiteUrl ?? null,
     gm_slug: null,
     gm_avatar_url: null,
-    gm_display_name: state.masterDisplayName || null,
+    // Spec 108 §7.5: a prévia do anunciante mostra o mestre do anúncio, não a sobrescrita (não gravada).
+    gm_display_name: (state.publisherRole === 'announcer' ? state.actualGmName : state.masterDisplayName) || null,
     gm_bio_long: null,
     is_ddal: state.ddal.is_ddal,
     is_covil: state.isCovil,

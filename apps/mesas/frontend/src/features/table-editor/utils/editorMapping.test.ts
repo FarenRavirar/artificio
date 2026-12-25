@@ -347,6 +347,14 @@ describe('editorStateToPayload — herança do perfil (T4.0p, A19)', () => {
     expect(payload.table_gm_bio).toBe('Bio desta mesa.');
   });
 
+  it('mesa de anunciante não grava master_display_name (spec 108 §7.5), mas grava actual_gm_name', () => {
+    const payload = payloadOf(
+      makeState({ publisherRole: 'announcer', actualGmName: 'Mestre Real', masterDisplayName: 'Sobrescrita' }),
+    );
+    expect('master_display_name' in payload).toBe(false);
+    expect(payload.actual_gm_name).toBe('Mestre Real');
+  });
+
   it('campos herdados vazios nunca materializam no payload (ausente preserva no PUT)', () => {
     const payload = payloadOf(makeState({ publisherRole: 'gm', masterDisplayName: '', tableGmBio: '' }));
     expect('master_display_name' in payload).toBe(false);

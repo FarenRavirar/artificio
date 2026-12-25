@@ -71,6 +71,8 @@ export interface DraftForm {
   contact_discord: string;
   /** Requisito 7 (spec 079): nome do mestre extraído do texto ("Mestre:"/"Narrador:"/etc), editável antes do sync. */
   raw_gm_name: string;
+  /** Spec 108 §7.5: anúncio de anunciante sem mestre, por opção explícita. Desligada por padrão; nome digitado desmarca. */
+  gm_omitted: boolean;
   cover_url: string;
   cover_url_source: string;
   cover_quality: '' | DiscordCoverQuality;
@@ -322,6 +324,7 @@ export function buildForm(payload: DiscordDraftPayload): DraftForm {
     contact_url: asString(table.contact_url),
     contact_discord: asString(table.contact_discord),
     raw_gm_name: asString(table.raw_gm_name),
+    gm_omitted: table.gm_omitted === true,
     cover_url: asString(table.cover_url),
     cover_url_source: asString(table.cover_url_source),
     cover_quality: (asString(table.cover_quality) as DraftForm['cover_quality']) || '',
@@ -354,19 +357,18 @@ export function parseOptionalMoney(value: string): number | null {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
-// Espelha o guard do sync (syncHelpers.ts): o nome efetivo precisa existir e ter 2 code
-// points. `adminName` só vem em rascunho do inbox, onde o admin logado tem prioridade
-// (inboxSyncConfig.getGmName) e o campo do editor não resolve.
-function gmNameIssue(form: DraftForm, authorName?: string, adminName?: string): string | null {
-  const gmName = (adminName ?? (form.raw_gm_name.trim() || authorName || '')).trim();
-  if ([...gmName].length >= 2) return null;
-  const field = adminName === undefined ? 'Nome do mestre' : 'Nome da sua conta';
-  return `${field} (mínimo 2 caracteres)`;
+// Espelha o guard do sync (syncHelpers.ts, getGmName = raw_gm_name): o nome do mestre é
+// só o do campo do editor, com 2 code points. Autor do Discord e admin logado nunca
+// contam (spec 108 R5, §7.5): quem publica não é o mestre.
+function gmNameIssue(form: DraftForm): string | null {
+  if ([...form.raw_gm_name.trim()].length >= 2) return null;
+  if (form.gm_omitted) return null;
+  return 'Nome do mestre (mínimo 2 caracteres)';
 }
 
-export function validateForm(form: DraftForm, hostDiscordId?: string | null, authorName?: string, adminName?: string): string[] {
+export function validateForm(form: DraftForm, hostDiscordId?: string | null): string[] {
   const missing: string[] = [];
-  const gmIssue = gmNameIssue(form, authorName, adminName);
+  const gmIssue = gmNameIssue(form);
   if (gmIssue) missing.push(gmIssue);
   if (!form.title.trim()) missing.push('Título');
   if (!form.description.trim()) missing.push('Descrição');
@@ -454,6 +456,7 @@ export function buildUpdatedPayload(base: DiscordDraftPayload, form: DraftForm):
     contact_url: form.contact_url.trim() || null,
     contact_discord: form.contact_discord.trim() || null,
     raw_gm_name: form.raw_gm_name.trim() || null,
+    gm_omitted: form.gm_omitted,
     cover_url: form.cover_url.trim() || null,
     cover_url_source: form.cover_url_source.trim() || null,
     cover_quality: form.cover_quality || null,

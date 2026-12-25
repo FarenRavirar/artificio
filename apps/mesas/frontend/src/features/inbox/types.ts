@@ -36,10 +36,24 @@ export interface InboxDraft {
   updated_at: string;
 }
 
-export interface InboxImportResult {
+// Resposta 202 do POST /import-text (spec 108 R2): a gravação roda no runner; o resultado vem pela rodada.
+export interface InboxImportStart {
   segments_found: number;
-  drafts_created: number;
-  drafts: InboxImportDraft[];
+  run: { id: string; status: 'running' };
+}
+
+export interface InboxPreviewRow {
+  hash: string;
+  title: string | null;
+  system: string | null;
+  gm: string | null;
+  situacao: 'importavel' | 'ja_importado' | 'recusado';
+  motivo: string | null;
+}
+
+export interface InboxPreviewResult {
+  segments_found: number;
+  rows: InboxPreviewRow[];
 }
 
 export interface InboxImportDraft {

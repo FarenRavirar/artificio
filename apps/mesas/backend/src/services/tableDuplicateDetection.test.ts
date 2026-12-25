@@ -352,7 +352,7 @@ describe('tableDuplicateDetection', () => {
       expect(out[0]?.signals_json.source).toBe('draft_scan');
     });
 
-    it('divulgador igual com mestres diferentes não casa (GM é raw_gm_name ?? author_name, uma chave só)', () => {
+    it('divulgador igual com mestres diferentes não casa (GM é só raw_gm_name, spec 108 R5)', () => {
       const withAuthor = (caseId: string, rawGm: string) => ({
         parse_case_id: caseId,
         draft_id: `draft-${caseId}`,

@@ -47,15 +47,9 @@ import { extractProfileBioAttributes } from '../discord/llmAssist.js';
 import { prepareNewGmProfileIdentity } from '../services/profileService.js';
 import { isGmSlugTaken } from '../services/gmSlug.js';
 import { auditIdentityChange, auditIdentityRejected } from '../services/identityAudit.js';
-import {
-  loadSystemsForParser,
-  loadVttPlatformsForParser,
-  loadCommunicationPlatformsForParser,
-  loadScenariosForParser,
-} from '../discord/shared.js';
-import { loadActiveLabelAliases } from '../discord/learningRules.js';
 import { z } from 'zod';
 import { UUID_RE } from '../utils/validation.js';
+import { resolveAnnouncerGm } from '../utils/announcerGm.js';
 
 /**
  * Teto de `languages`/`specialties`/`badges` (achado de review, PR #301).
@@ -860,27 +854,10 @@ router.post('/parse-preview', authMiddleware, async (req: Request, res: Response
     // Ele só interpreta o texto que o próprio usuário colou. O que continua
     // valendo é o `authMiddleware` (usuário logado por SSO) — e a escrita de
     // verdade, no `POST /gm/tables`, mantém a checagem de perfil intacta.
-    // Fase 6 (spec 096, T6.1): o preview agora carrega o MESMO conjunto de
-    // insumos do fluxo admin (routes/discord/utils.ts:567-601) — catálogos de
-    // VTT/comunicação/cenário (com aliases) e os rótulos aprendidos por
-    // correção humana. Sem eles o parser lia "Plataformas: Roll20" e
-    // descartava a informação (vtt_platform_id sempre null). O escopo de
-    // label_alias é GLOBAL (sem guild/canal/autor — texto colado não tem
-    // servidor), o mesmo que o learning-store consulta para regras globais.
-    const [systems, vttPlatforms, communicationPlatforms, scenarios, labelAliases] = await Promise.all([
-      loadSystemsForParser(),
-      loadVttPlatformsForParser(),
-      loadCommunicationPlatformsForParser(),
-      loadScenariosForParser(),
-      // Escopo nulo = só regras globais (texto colado não tem servidor/canal).
-      loadActiveLabelAliases(null),
-    ]);
-    const result = await parseTextForPreview(
-      validation.data.text,
-      systems,
-      { vtt: vttPlatforms, communication: communicationPlatforms, scenarios },
-      labelAliases,
-    );
+    // Fase 6 (spec 096, T6.1): catálogos VTT/comunicação/cenário e labels aprendidos
+    // (escopo global) são carregados pela função de preparo do parse (spec 108 R1),
+    // a mesma do fluxo admin. Sem eles o parser descartava "Plataformas: Roll20".
+    const result = await parseTextForPreview(validation.data.text);
 
     if (!result.table) {
       return res.json({
@@ -1046,6 +1023,10 @@ router.put('/tables/:id', authMiddleware, async (req: Request, res: Response) =>
       slug: string;
       banner_url: string | null;
       status: string;
+      // Spec 108 §7.5: invariante do anunciante sem mestre sobre o ESTADO RESULTANTE do PUT.
+      publisher_role: 'gm' | 'announcer';
+      actual_gm_name: string | null;
+      gm_omitted: boolean;
       // Campos de cobrança: necessários para validar o ESTADO RESULTANTE do
       // PUT parcial (achado Codex PR #283). price_value* é NUMERIC no banco —
       // o Kysely devolve string em runtime (sem parser para o OID 1700), e o
@@ -1064,7 +1045,7 @@ router.put('/tables/:id', authMiddleware, async (req: Request, res: Response) =>
     if (userRole === 'admin') {
       existingTable = await db
         .selectFrom('tables')
-        .select(['id', 'gm_id', 'system_id', 'slug', 'banner_url', 'status', 'price_type', 'price_value', 'price_value_monthly', 'accepts_donations', 'suggested_donation_value', 'slots_total', 'slots_open'])
+        .select(['id', 'gm_id', 'system_id', 'slug', 'banner_url', 'status', 'price_type', 'price_value', 'price_value_monthly', 'accepts_donations', 'suggested_donation_value', 'slots_total', 'slots_open', 'publisher_role', 'actual_gm_name', 'gm_omitted'])
         .where('id', '=', id)
         .executeTakeFirst();
     } else {
@@ -1081,7 +1062,7 @@ router.put('/tables/:id', authMiddleware, async (req: Request, res: Response) =>
 
       existingTable = await db
         .selectFrom('tables')
-        .select(['id', 'gm_id', 'system_id', 'slug', 'banner_url', 'status', 'price_type', 'price_value', 'price_value_monthly', 'accepts_donations', 'suggested_donation_value', 'slots_total', 'slots_open'])
+        .select(['id', 'gm_id', 'system_id', 'slug', 'banner_url', 'status', 'price_type', 'price_value', 'price_value_monthly', 'accepts_donations', 'suggested_donation_value', 'slots_total', 'slots_open', 'publisher_role', 'actual_gm_name', 'gm_omitted'])
         .where('id', '=', id)
         .where('gm_id', '=', gmProfile.id)
         .executeTakeFirst();
@@ -1117,6 +1098,22 @@ router.put('/tables/:id', authMiddleware, async (req: Request, res: Response) =>
           field: firstError.path.join('.'),
         });
       }
+    }
+
+    // Spec 108 §7.5: anunciante sem nome só fica sem mestre se a marca `gm_omitted` já estava salva.
+    // A marca nunca liga aqui: vem só do editor do rascunho. Nome válido no estado resultante desliga.
+    const keepOmitted = existingTable.publisher_role === 'announcer' && existingTable.gm_omitted === true;
+    const resultingGm = data.publisher_role === 'announcer'
+      ? resolveAnnouncerGm(
+          Object.hasOwn(rawBody, 'actual_gm_name') ? data.actual_gm_name : existingTable.actual_gm_name,
+          keepOmitted,
+        )
+      : { actual_gm_name: null, gm_omitted: false };
+    if (!resultingGm) {
+      return res.status(400).json({
+        error: 'Nome do mestre real obrigatório quando for anunciante',
+        field: 'actual_gm_name',
+      });
     }
 
     // Achado Codex (PR #145): mesma checagem do POST /gm/tables — system_id
@@ -1206,6 +1203,7 @@ router.put('/tables/:id', authMiddleware, async (req: Request, res: Response) =>
       safety_tools: data.safety_tools,
       publisher_role: data.publisher_role,
       actual_gm_name: data.publisher_role === 'announcer' ? data.actual_gm_name : null,
+      gm_omitted: resultingGm.gm_omitted,
       is_ddal: data.is_ddal,
       ddal_code: data.is_ddal ? data.ddal_code : undefined,
       ddal_name: data.is_ddal ? data.ddal_name : undefined,
@@ -1363,6 +1361,7 @@ router.get('/tables', authMiddleware, async (req: Request, res: Response) => {
         't.safety_tools',
         't.publisher_role',
         't.actual_gm_name',
+        't.gm_omitted',
         sql<boolean>`COALESCE(t.is_ddal, false)`.as('is_ddal'),
         sql<boolean>`COALESCE(t.is_covil, false)`.as('is_covil'),
         't.ddal_code',

@@ -169,3 +169,28 @@ describe('GET /api/v1/gm/perfis/:slug — sistemas do mestre (spec 100 F6.3c/F6.
     expect(res.body.data.gm_systems).toEqual([]);
   });
 });
+
+// Spec 108 §7.5: mesa de anunciante não entra no perfil público de quem publicou.
+describe('GET /api/v1/gm/perfis/:slug — mesas de anunciante fora do perfil (spec 108 §7.5)', () => {
+  it('filtra publisher_role=announcer na consulta de mesas do perfil', async () => {
+    const wheres: unknown[][] = [];
+    (db.selectFrom as Mock).mockImplementation((table: string) => {
+      const chain: Record<string, unknown> = {};
+      for (const metodo of ['innerJoin', 'leftJoin', 'select', 'orderBy']) {
+        chain[metodo] = vi.fn().mockReturnValue(chain);
+      }
+      chain.where = vi.fn((...args: unknown[]) => {
+        if (table === 'tables as t') wheres.push(args);
+        return chain;
+      });
+      chain.executeTakeFirst = vi.fn().mockResolvedValue(table.startsWith('gm_profiles') ? PERFIL : undefined);
+      chain.execute = vi.fn().mockResolvedValue([]);
+      return chain;
+    });
+
+    const res = await request(makeApp()).get('/api/v1/gm/perfis/mestre-teste');
+
+    expect(res.status).toBe(200);
+    expect(wheres).toContainEqual(['t.publisher_role', '<>', 'announcer']);
+  });
+});

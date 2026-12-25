@@ -8,12 +8,20 @@ vi.mock('../../db', () => ({
   },
 }));
 
+// spec 108 R1: o parse passa pela função de preparo (discord/parseDiscordRawMessage.ts), que
+// importa direto dos arquivos. Por isso o dublê fica no arquivo; o index reexporta o mesmo vi.fn.
+vi.mock('../../discord/parseDiscordAnnouncement.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../discord/parseDiscordAnnouncement.js')>();
+  return { ...actual, parseDiscordAnnouncement: vi.fn() };
+});
+vi.mock('../../discord/normalizeDiscordTableDraft.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../discord/normalizeDiscordTableDraft.js')>();
+  return { ...actual, normalizeDiscordTableDraft: vi.fn() };
+});
 vi.mock('../../discord/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../discord/index.js')>();
   return {
     ...actual,
-    parseDiscordAnnouncement: vi.fn(),
-    normalizeDiscordTableDraft: vi.fn(),
     normalizeImportTableDraft: vi.fn(),
   };
 });
