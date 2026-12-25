@@ -72,7 +72,8 @@ export function TableSchedules({ vm }: TableSchedulesProps) {
                   <p className="font-semibold capitalize text-white">{schedule.day_of_week}</p>
                   <p className="flex items-center gap-1.5 text-sm text-white/60">
                     <Clock className="h-3.5 w-3.5 shrink-0" />
-                    {schedule.start_time}{schedule.end_time ? ` - ${schedule.end_time}` : ''}
+                    {/* HH:MM: o banco devolve TIME como "19:00:00" (mesmo corte de whatsappAnnouncement). */}
+                    {schedule.start_time?.slice(0, 5)}{schedule.end_time ? ` - ${schedule.end_time.slice(0, 5)}` : ''}
                   </p>
                   {schedule.frequency && (
                     <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-blue-500/20 px-2.5 py-0.5 text-xs font-medium text-blue-300">
