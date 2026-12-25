@@ -91,6 +91,17 @@ function readString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null;
 }
 
+// PATCH, reparse e sync devolvem o rascunho sem os campos só de leitura (content_raw, message_source_kind).
+// Sem preservá-los, o selo de origem volta para "Bot" e o preview perde o texto original.
+function mergeReadOnlyFields(updated: DiscordDraft, prev: DiscordDraft): DiscordDraft {
+  if (prev.id !== updated.id) return updated;
+  return {
+    ...updated,
+    content_raw: updated.content_raw !== undefined ? updated.content_raw : prev.content_raw,
+    message_source_kind: updated.message_source_kind !== undefined ? updated.message_source_kind : prev.message_source_kind,
+  };
+}
+
 export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsProp, syncReadyAction, showSyncReady = true, onBeforeSync, updateDraftsBatch, purgeRejectedDrafts, lockedStatus }: Props) {
   const { confirm } = useConfirm();
   const navigate = useNavigate();
@@ -345,8 +356,8 @@ export function DiscordDraftReviewTable({ api, inboxApi, listDrafts: listDraftsP
   // enquanto o update async ainda estava em voo. Updater funcional só aplica
   // se algum draft segue selecionado, preservando null.
   const handleDraftUpdate = useCallback((updated: DiscordDraft) => {
-    setDrafts(prev => prev.map(d => (d.id === updated.id ? updated : d)));
-    setSelectedDraft(prev => (prev ? updated : null));
+    setDrafts(prev => prev.map(d => (d.id === updated.id ? mergeReadOnlyFields(updated, d) : d)));
+    setSelectedDraft(prev => (prev ? mergeReadOnlyFields(updated, prev) : null));
     // Sync/reparse/edição do preview mudam o par de duplicatas: badge recarregado.
     void refreshDuplicateCounts();
   }, [refreshDuplicateCounts]);

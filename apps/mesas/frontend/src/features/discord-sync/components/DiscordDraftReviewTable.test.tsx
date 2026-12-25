@@ -55,6 +55,7 @@ vi.mock('./DiscordDraftPreview', () => ({
       <span data-testid="preview-initial-tab">{initialTab ?? 'none'}</span>
       <button data-testid="btn-preview-close" onClick={onClose}>Fechar preview</button>
       <button data-testid="btn-preview-update" onClick={() => onUpdate(draft)}>Atualizar</button>
+      <button data-testid="btn-preview-update-resposta-patch" onClick={() => onUpdate({ ...draft, content_raw: undefined, message_source_kind: undefined })}>Atualizar sem campos de leitura</button>
     </div>
   ),
 }));
@@ -124,6 +125,17 @@ describe('DiscordDraftReviewTable', () => {
     expect(await screen.findByText('Mesa Bot')).toBeInTheDocument();
     expect(screen.getByText('Bot')).toBeInTheDocument();
     expect(screen.queryByText('Texto')).not.toBeInTheDocument();
+  });
+
+  it('selo de origem: update sem message_source_kind (resposta do PATCH) mantém Texto na linha', async () => {
+    mockGetDrafts.mockResolvedValueOnce([
+      { ...mockDrafts[0], id: 'draft-colado', parsed_payload: { table: { title: 'Mesa Colada' } }, message_source_kind: 'manual_paste' },
+    ]);
+    render(<DiscordDraftReviewTable />);
+    fireEvent.click(await screen.findByText('Mesa Colada'));
+    fireEvent.click(screen.getByTestId('btn-preview-update-resposta-patch'));
+    expect(screen.getByText('Texto')).toBeInTheDocument();
+    expect(screen.queryByText('Bot')).not.toBeInTheDocument();
   });
 
   it('mantem a fila de rascunhos quando a contagem de duplicatas falha (resposta invalida)', async () => {
